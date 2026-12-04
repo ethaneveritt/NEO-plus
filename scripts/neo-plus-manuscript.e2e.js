@@ -74,6 +74,27 @@ test('Help: no NEO Pocket item (NEO+ doesn\'t support NEO Pocket)', async () => 
   assert.ok(labels.length > 2, 'the rest of Help is there');
 });
 
+test('Options: no chapter notes pages, read aloud, painted covers, vim keys or Markdown emphasis; NEO+\'s own Master layout', async () => {
+  await js(`(async () => { library.features = { ...(library.features || {}), notesPages: true, readAloud: true, vim: true, covers: true }; library.markdownOff = false; reportFeatures(); await openOptions(); })()`);
+  await tick(300);
+  const opts = await js(`[...document.querySelectorAll('.options-modal [data-opt]')].map((el) => el.dataset.opt)`);
+  for (const gone of ['feature:notesPages', 'feature:readAloud', 'feature:covers', 'feature:vim', 'markdown']) assert.ok(!opts.includes(gone), gone + ' ' + JSON.stringify(opts));
+  assert.ok(opts.includes('feature:cards') && opts.includes('nbspMarks'), 'the rest stays');
+  assert.equal(await js(`[featureOn('notesPages'), featureOn('readAloud'), featureOn('vim'), featureOn('covers'), markdownOff()].join()`), 'false,false,false,false,true');
+  assert.equal(await js(`document.querySelector('.options-modal .nd-opt select').value`), 'manuscript');
+  await js(`(() => { const s = document.querySelector('.options-modal .nd-opt select'); s.value = 'reading'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  assert.equal(await js('book.ndMasterLayout'), 'reading');
+  await js(`(() => { const s = document.querySelector('.options-modal .nd-opt select'); s.value = 'manuscript'; s.dispatchEvent(new Event('change', { bubbles: true })); document.querySelector('.options-modal .m-ok').click(); })()`);
+  assert.equal(await js('book.ndMasterLayout || null'), null);
+  // the menu: no Read Aloud items of NEO's own, no Cover Art…
+  await tick(500);
+  const all = [];
+  const walk = (items) => { for (const i of items) { all.push(i.label); if (i.submenu) walk(i.submenu.items); } };
+  walk(Menu.getApplicationMenu().items);
+  assert.ok(!all.includes('Cover Art…'), 'no Cover Art…');
+  assert.ok(!all.includes('Vim Keys'));
+});
+
 test('the shelf\'s Export… offers Manuscript Format, and no PDF, Word, EPUB or paperback', async () => {
   const values = await js(`(() => new Promise((resolve) => {
     const modal = window.optionModal;

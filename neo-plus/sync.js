@@ -533,16 +533,20 @@ class Sync {
     const doc = await this.api.getDoc(st.masterId);
     const remote = docBlocks(doc, true);
     const undone = [];
-    if (st.masterBase && !sameKeys(remote, st.masterBase)) {
-      // someone typed in the reading copy: it is put back below, and a
-      // comment says where the change belongs
-      const baseBlocks = st.masterBase.map(keyBlock);
-      for (const h of B.diffBlocks(baseBlocks, remote)) {
+    // Someone typed in the reading copy: it is put back below, and a
+    // comment says where the change belongs. Only the words count as an
+    // edit: a look that came back from Google a little different (a
+    // heading's spacing, say) is set right again without a word to anyone.
+    const wordsOf = (list) => list.map((b) => B.normalize({ k: 'p', text: B.plain(b).replace(/\s+/g, ' ').trim() })).filter((b) => b.text);
+    if (st.masterBase && !sameKeys(wordsOf(remote), keysOf(wordsOf(st.masterBase.map(keyBlock))))) {
+      const baseBlocks = wordsOf(st.masterBase.map(keyBlock));
+      const remoteWords = wordsOf(remote);
+      for (const h of B.diffBlocks(baseBlocks, remoteWords)) {
         const owners = st.masterOwner || [];
         undone.push({
           name: owners[Math.min(h.i0, owners.length - 1)] || '',
           before: baseBlocks.slice(h.i0, h.i1).map(B.plain).join('\n'),
-          after: remote.slice(h.j0, h.j1).map(B.plain).join('\n')
+          after: remoteWords.slice(h.j0, h.j1).map(B.plain).join('\n')
         });
       }
     }

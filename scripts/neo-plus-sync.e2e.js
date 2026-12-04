@@ -726,6 +726,24 @@ test('the Master: chapters are Docs headings (its outline lists them); Reading l
   assert.ok(prose().every((e) => e.paragraph.paragraphStyle.lineSpacing === 200));
 });
 
+test('the Master: a look that comes back from Google a little different isn\'t taken for an edit (no "Edit undone")', async () => {
+  await sync();
+  const m = await master();
+  const before = (await fake({ do: 'comments', id: m.id })).filter((c) => /^Edit undone/.test(c.content)).length;
+  const doc = await fake({ do: 'doc', id: m.id });
+  const head = doc.body.content.find((e) => e.paragraph && /^HEADING_2$/.test(e.paragraph.paragraphStyle.namedStyleType));
+  // Google gives the heading its own spacing, as its heading style would
+  await fake({ do: 'batch', id: m.id, requests: [{ updateParagraphStyle: { range: { startIndex: head.startIndex, endIndex: head.endIndex }, paragraphStyle: { spaceAbove: { magnitude: 18, unit: 'PT' }, spaceBelow: { magnitude: 6, unit: 'PT' } }, fields: 'spaceAbove,spaceBelow' } }] });
+  await sync();
+  await tick(400);
+  const after = (await fake({ do: 'comments', id: m.id })).filter((c) => /^Edit undone/.test(c.content)).length;
+  assert.equal(after, before, 'no comment');
+  assert.ok(!(await js(`!!document.querySelector('.nd-master')`)), 'no window');
+  // and the look is set right again
+  const again = (await fake({ do: 'doc', id: m.id })).body.content.find((e) => e.paragraph && e.startIndex === head.startIndex);
+  assert.notEqual((again.paragraph.paragraphStyle.spaceBelow || {}).magnitude, 6);
+});
+
 test('a chapter deleted in NEO goes to "Deleted chapters" in Drive', async () => {
   const order = await chIds();
   const last = order[order.length - 1];
