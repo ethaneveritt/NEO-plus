@@ -67,6 +67,13 @@ test('File → Export: Manuscript Format always; no PDF, Word, EPUB or paperback
   await until(async () => menuItems().length === 1, 5000);
 });
 
+test('Help: no NEO Pocket item (NEO+ doesn\'t support NEO Pocket)', async () => {
+  const help = Menu.getApplicationMenu().items.find((m) => m.label === 'Help');
+  const labels = help.submenu.items.map((i) => i.label);
+  assert.ok(!labels.some((l) => /iPad and iPhone/.test(l)), JSON.stringify(labels));
+  assert.ok(labels.length > 2, 'the rest of Help is there');
+});
+
 test('the shelf\'s Export… offers Manuscript Format, and no PDF, Word, EPUB or paperback', async () => {
   const values = await js(`(() => new Promise((resolve) => {
     const modal = window.optionModal;

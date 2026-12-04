@@ -31,6 +31,8 @@ A Mac doesn't let an app install its own updates unless it carries that paid cer
 - **Safety:** before NEO+ replaces or removes any file on a computer, it keeps that computer's copy for 30 days (in NEO+'s app data, `library-sync/backup`). Files removed from Drive go to Drive's trash. If a sync would remove most of your library at once, or your library folder isn't there, it stops and changes nothing.
 - The **NEO+ Library** folder is NEO+'s working copy: read it if you like, but write in NEO+ (or in the chapter Docs).
 
+**NEO Pocket** (Hugh's phone and tablet app) isn't supported by NEO+: it syncs through iCloud or Syncthing rather than NEO+'s Google Drive, and running both on one library invites conflicts. NEO+ is for your computers.
+
 ## Connect Google Drive
 
 1. In NEO, open the **Google Drive** menu → **Connect Google Drive…**

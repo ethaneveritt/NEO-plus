@@ -665,6 +665,19 @@ function trimExports(template) {
   walk(template);
 }
 
+// NEO+ doesn't support NEO Pocket (Hugh's phone app, which syncs through
+// iCloud or Syncthing, not NEO+'s Drive): Help's "NEO for iPad and
+// iPhone…" isn't offered. Taken out of the menu only, so NEO's updates
+// still merge. (NEO's other Pocket offers only appear once Pocket's
+// iCloud folder exists on a Mac.)
+function hidePocket(items) {
+  for (const it of items || []) {
+    if (!it || !Array.isArray(it.submenu)) continue;
+    it.submenu = it.submenu.filter((x) => !(x && typeof x.click === 'function' && /showPocketInfo/.test(String(x.click))));
+    hidePocket(it.submenu);
+  }
+}
+
 function extendAppMenu(template, rebuild) {
   if (typeof rebuild === 'function') rebuildMenu = rebuild;
   let st;
@@ -731,6 +744,7 @@ function extendAppMenu(template, rebuild) {
   const menu = { label: t('Google Drive'), submenu: items };
   const out = [...template];
   try { trimExports(out); } catch (err) { logError('export menu', err); }
+  try { hidePocket(out); } catch (err) { logError('pocket menu', err); }
   try { bookFontsMenu(out); } catch (err) { logError('fonts menu', err); }
   try {
     const help0 = out.findIndex((m) => m && m.role === 'help' || (m && m.label === t('Help')));
