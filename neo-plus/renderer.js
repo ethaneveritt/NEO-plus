@@ -300,7 +300,7 @@
         // page, "PART I:" 20 pt bold over its title, 14 pt italic
         heads.forEach((h, i) => body.push(m(i
           ? { k: 'p', text: h.text, marks: [[0, h.text.length, 'i']], align: 'center', sz: 14, ls: 100 }
-          : { ...h, pb: true, sa: 72, sz: 20, ls: 100 }, partName)));
+          : { ...h, pb: true, sa: 72, sz: 20, ls: 100, hd: '1' }, partName)));
         for (const b of blocks) body.push(m(b, partName));
         if (blocks.length) entries.push({ chId, kind, heads, name: partName, label: partName, section, blocks, part: chId });
         continue;
@@ -315,7 +315,8 @@
         toc.push(m({ k: 'p', text: name, marks: tocMarks(name, it ? it[0] : name.length), ind: part ? 'poetry' : 'flush' }, name));
       }
       // each chapter starts a new page
-      heads.forEach((h, i) => body.push(m(i ? h : { ...h, pb: true }, name)));
+      // (its first line a Docs heading, so the Master's outline lists it)
+      heads.forEach((h, i) => body.push(m(i ? h : { ...h, pb: true, hd: '2' }, name)));
       // so does a page with no heading of its own (an epigraph, a dedication,
       // the copyright page), a little way down it as NEO's exports set them
       // and in the Master it's set the way NEO shows it (the chapter's own
@@ -343,6 +344,17 @@
     if (book.subtitle) master.push(m({ k: 'p', text: book.subtitle, marks: [[0, book.subtitle.length, 'i']], align: 'center', sz: 14, ls: 100 }));
     if (book.author) master.push(m({ k: 'p', text: book.author, align: 'center', sa: 40, ls: 100 }));
     if (toc.length > 1) master.push(m({ ...DB.heading(t('Contents')), pb: true }), ...toc);
+    // The Master's layout (Google Drive → Master Manuscript Layout): the
+    // manuscript's double spacing, or Reading: closer lines for reading on
+    // a screen, a little more room above each chapter's heading
+    if (book.ndMasterLayout === 'reading') {
+      for (const x of body) {
+        const b = x.b;
+        if (b.k !== 'p') continue;
+        if (b.hd === '2') x.b = { ...b, sa: Math.max(b.sa || 0, 48), sb: Math.max(b.sb || 0, 18) };
+        else if ((b.ls || 200) >= 200) x.b = { ...b, ls: 150 };
+      }
+    }
     master.push(...body);
     return {
       book: { uuid: book.uuid, title: book.title || '', subtitle: book.subtitle || '', author: book.author || '' },
@@ -357,7 +369,7 @@
     const model = bookModel();
     const notes = Panels ? Panels.notesForModel() : null;
     if (notes) model.notes = notes;
-    const sig = JSON.stringify([model.book, model.parts, model.notes || null, model.entries.map((e) => [e.chId, e.kind, e.part, e.name, e.label, e.section, (e.heads || []).map(DB.blockKey), e.blocks.map(DB.blockKey)]), model.master.length, book.ndMasterOut || []]);
+    const sig = JSON.stringify([model.book, model.parts, model.notes || null, model.entries.map((e) => [e.chId, e.kind, e.part, e.name, e.label, e.section, (e.heads || []).map(DB.blockKey), e.blocks.map(DB.blockKey)]), model.master.length, book.ndMasterOut || [], book.ndMasterLayout || '']);
     syncing = true;
     try {
       const r = await window.neo.neoPlus({ op: 'sync', model: { ...model, dirty: force || sig !== lastSig, force: !!force } });
@@ -612,10 +624,11 @@
       if (!ch || !Array.isArray(items)) return ownPop.apply(this, arguments);
       const list = [...items];
       const del = list.findIndex((i) => i && i.value === 'delete');
-      const mine = ['-', { label: t('In the Master Manuscript'), value: 'nd-master', checked: inMaster(ch) }];
+      const mine = ['-', { label: t('Copy for the Web'), value: 'nd-webcopy' }, { label: t('In the Master Manuscript'), value: 'nd-master', checked: inMaster(ch) }];
       list.splice(del > 0 ? del - (list[del - 1] === '-' ? 1 : 0) : list.length, 0, ...mine);
       return Promise.resolve(ownPop.call(this, x, y, list, opts)).then((choice) => {
         if (choice === 'nd-master') { setInMaster(ch, !inMaster(ch)); return null; }
+        if (choice === 'nd-webcopy') { if (window.NeoPlusExports) window.NeoPlusExports.copyForWeb(ch); return null; }
         return choice;
       });
     };
@@ -628,6 +641,27 @@
   `;
   document.head.appendChild(moCss);
   window.NeoPlusMaster = { inMaster, set: setInMaster, mark: markMasterOut }; // for tests
+
+  // ---- the Master's layout: Google Drive → Master Manuscript Layout
+  // (book.ndMasterLayout: 'reading', or none for the manuscript's)
+  let toldLayout = '';
+  function tellLayout() {
+    const st = { open: typeof book !== 'undefined' && !!book && !isScript(), layout: (book && book.ndMasterLayout) || 'manuscript' };
+    const key = JSON.stringify(st);
+    if (key === toldLayout || !window.neo.neoPlus) return;
+    toldLayout = key;
+    window.neo.neoPlus({ op: 'layoutState', ...st }).catch(() => {});
+  }
+  setInterval(tellLayout, 2000);
+  window.neo.onMenu((msg) => {
+    if (!msg || msg.type !== 'nd-master-layout' || typeof book === 'undefined' || !book) return;
+    if (msg.value === 'reading') book.ndMasterLayout = 'reading'; else delete book.ndMasterLayout;
+    scheduleMetaSave();
+    tellLayout();
+    toast(msg.value === 'reading'
+      ? t('The Master Manuscript will be set for reading: closer lines, more room above each chapter. It changes at the next sync.')
+      : t('The Master Manuscript will be set as a manuscript again: double-spaced. It changes at the next sync.'), 6000);
+  });
 
   // ------------------------------------------------------------ menu bridge
   window.neo.onMenu((msg) => {

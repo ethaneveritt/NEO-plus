@@ -150,7 +150,8 @@
         if (sec.partTitle) out.push(p(plainRun(sec.partTitle), { style: 'PartHeading' }));
         for (const x of sec.paras || []) if (!x.sceneBreak) out.push(p(x.runs, { style: 'Centered' }));
       } else if (sec.kind === 'epigraph') {
-        (sec.paras || []).forEach((x, i) => { if (!x.sceneBreak) out.push(p(x.runs, { style: 'Centered', pageBreak: brk && i === 0, before: i === 0 ? third : null })); });
+        // NEO+ hook: a long epigraph is a block, its attribution to the right (neo-plus/exports.js)
+        (sec.paras || []).forEach((x, i) => { if (!x.sceneBreak) out.push(p(x.runs, { style: x.ndBlock ? 'Poetry' : 'Centered', align: x.ndRight ? 'right' : '', pageBreak: brk && i === 0, before: i === 0 ? third : null })); });
       } else {
         if (sec.heading) out.push(p(plainRun(sec.heading), { style: 'ChapterHeading', pageBreak: brk, before: third }));
         // an untitled chapter's first line starts its page (no empty line above it)
@@ -314,7 +315,7 @@ ${headers.map((h) => `<Relationship Id="${h.id}" Type="http://schemas.openxmlfor
       if (sec.kind === 'part') {
         story.push(`<section class="part ${cls}"><h2>${escHtml(sec.heading || '')}${sec.partTitle ? `<br>${escHtml(sec.partTitle)}` : ''}</h2>${(sec.paras || []).filter((x) => !x.sceneBreak).map((x) => `<p class="c">${runsHtml(x.runs)}</p>`).join('')}</section>`);
       } else if (sec.kind === 'epigraph') {
-        story.push(`<section class="epigraph ${cls}">${(sec.paras || []).filter((x) => !x.sceneBreak).map((x) => `<p class="c">${runsHtml(x.runs)}</p>`).join('')}</section>`);
+        story.push(`<section class="epigraph ${cls}">${(sec.paras || []).filter((x) => !x.sceneBreak).map((x) => `<p class="${x.ndBlock ? (x.ndRight ? 'poetry r' : 'poetry') : 'c'}">${runsHtml(x.runs)}</p>`).join('')}</section>`); // NEO+ hook: ndBlock, ndRight
       } else {
         const paras = (sec.paras || []).map((x) => {
           if (x.sceneBreak) return '<p class="brk">#</p>';

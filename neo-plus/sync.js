@@ -37,7 +37,7 @@ const POLL_MS = 15000;      // how often to look for edits made in Docs, when no
 const COMMENTS_MS = 60000;  // how often to look for new comments
 const MAX_COMMENTS = 5;     // per sync, for edits undone in the Master Doc
 // bumped when the Master's look changes: an older Master is set again, whole
-const MASTER_STYLE = 4; // 4: indented lines no longer hang (an epigraph, verse)
+const MASTER_STYLE = 5; // 4: indented lines no longer hang (an epigraph, verse); 5: parts and chapters are Docs headings
 // bumped when what a chapter Doc's paragraphs say about themselves changes:
 // what both sides agreed on is looked at afresh (nothing is lost: a Doc that
 // differs only in look is just set again)
@@ -531,7 +531,7 @@ class Sync {
     if (!localChanged && !remoteMaybe) return;
 
     const doc = await this.api.getDoc(st.masterId);
-    const remote = docBlocks(doc);
+    const remote = docBlocks(doc, true);
     const undone = [];
     if (st.masterBase && !sameKeys(remote, st.masterBase)) {
       // someone typed in the reading copy: it is put back below, and a
@@ -633,8 +633,8 @@ function readChapterNotes(blocks, labels) {
 
 // A chapter's or the Master's paragraphs, a blank line kept as one (an
 // empty paragraph); none at the very start or end, as NEO leaves none there.
-function docBlocks(doc) {
-  return B.tidyBlanks(B.fromDoc(doc, { keepEmpty: true }));
+function docBlocks(doc, headings = false) {
+  return B.tidyBlanks(B.fromDoc(doc, { keepEmpty: true, headings }));
 }
 
 // a list without the blank lines at its start and end
@@ -677,8 +677,11 @@ function sameKeys(blocks, keys) {
   return blocks.length === keys.length && blocks.every((b, i) => B.blockKey(b) === keys[i]);
 }
 function keyBlock(k) {
-  const [kk, text, marks, align, ind, pb, sa, sb, sz, ls] = JSON.parse(k);
-  return { k: kk, text, marks, align, ind, pb, sa, sb, sz, ls };
+  const [kk, text, marks, align, ind, pb, sa, sb, sz, ls, ...more] = JSON.parse(k);
+  const b = { k: kk, text, marks, align, ind, pb, sa, sb, sz, ls };
+  // what a key carries after these: a list item's li, a heading's 'h' + level
+  for (const x of more) { if (/^h[1-6]$/.test(x)) b.hd = x.slice(1); else if (x) b.li = x; }
+  return b;
 }
 function clip(s) { return s.length > 400 ? s.slice(0, 400) + '…' : s; }
 

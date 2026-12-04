@@ -697,6 +697,35 @@ test('in the Master, a long epigraph is a block quote; its attribution right, up
   await sync();
 });
 
+test('the Master: chapters are Docs headings (its outline lists them); Reading layout sets closer lines, and back', async () => {
+  await sync();
+  const read = async () => (await fake({ do: 'doc', id: (await master()).id })).body.content.filter((e) => e.paragraph);
+  const text = (e) => e.paragraph.elements.map((x) => x.textRun.content).join('').replace(/\n$/, '');
+  let ps = await read();
+  const heads = ps.filter((e) => /^HEADING_/.test(e.paragraph.paragraphStyle.namedStyleType));
+  assert.ok(heads.length >= 2, 'chapters as headings: ' + heads.map(text).join(' | '));
+  const prose = () => ps.filter((e) => e.paragraph.paragraphStyle.namedStyleType === 'NORMAL_TEXT' && text(e).split(' ').length > 3 && (e.paragraph.paragraphStyle.indentFirstLine || {}).magnitude === 36);
+  assert.ok(prose().length && prose().every((e) => e.paragraph.paragraphStyle.lineSpacing === 200), 'double-spaced');
+  // nothing to do next time
+  const before = JSON.stringify(ps);
+  await sync();
+  assert.equal(JSON.stringify(await read()), before);
+  // Reading
+  await js(`(() => { book.ndMasterLayout = 'reading'; })()`);
+  await sync();
+  ps = await read();
+  assert.ok(prose().length && prose().every((e) => e.paragraph.paragraphStyle.lineSpacing === 150), 'closer lines');
+  assert.ok(ps.filter((e) => /^HEADING_2/.test(e.paragraph.paragraphStyle.namedStyleType)).every((e) => e.paragraph.paragraphStyle.spaceAbove.magnitude >= 48));
+  const reading = JSON.stringify(ps);
+  await sync();
+  assert.equal(JSON.stringify(await read()), reading, 'settled');
+  // and back
+  await js(`(() => { delete book.ndMasterLayout; })()`);
+  await sync();
+  ps = await read();
+  assert.ok(prose().every((e) => e.paragraph.paragraphStyle.lineSpacing === 200));
+});
+
 test('a chapter deleted in NEO goes to "Deleted chapters" in Drive', async () => {
   const order = await chIds();
   const last = order[order.length - 1];
@@ -756,7 +785,9 @@ test('a part is a folder holding its chapters; the Master gets a part page', asy
   assert.deepEqual([partTitle.runs[0].textStyle.fontSize.magnitude, !!partTitle.runs[0].textStyle.bold, !!partTitle.runs[0].textStyle.italic], [14, false, true]);
   assert.equal(partTitle.ps.alignment, 'CENTER');
   const ch1 = paras.find((x) => /^Chapter 1: /.test(x.text) && x.ps.pageBreakBefore);
-  assert.ok(paras.every((x) => x.ps.namedStyleType === 'NORMAL_TEXT'), 'plain paragraphs only');
+  // plain paragraphs, but for the part's and the chapters' first lines: Docs headings, for the Doc's outline
+  assert.ok(paras.every((x) => /^(NORMAL_TEXT|HEADING_[12])$/.test(x.ps.namedStyleType)), 'plain paragraphs and headings only');
+  assert.equal(partHead.ps.namedStyleType, 'HEADING_1');
   assert.ok(ch1 && ch1.ps.pageBreakBefore, 'chapter heading on a new page');
   const r1 = ch1.runs.map((r) => [r.content.replace(/\n$/, ''), !!r.textStyle.bold, !!r.textStyle.italic, r.textStyle.fontSize.magnitude]);
   assert.deepEqual(r1[0], ['Chapter 1: ', true, false, 12]);

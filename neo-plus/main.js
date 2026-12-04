@@ -467,6 +467,11 @@ async function handle(_e, msg) {
       if (next.open !== fontState.open || next.own !== fontState.own) { fontState = next; rebuildMenu(); }
       return { ok: true };
     }
+    case 'layoutState': {
+      const next = msg.open ? (msg.layout === 'reading' ? 'reading' : 'manuscript') : null;
+      if (next !== masterLayout) { masterLayout = next; rebuildMenu(); }
+      return { ok: true };
+    }
     case 'newVersion': return newVersion;
     case 'openNewVersion': {
       if (newVersion && /^https:\/\/github\.com\/ethaneveritt\//i.test(newVersion.url)) require('electron').shell.openExternal(newVersion.url);
@@ -583,6 +588,8 @@ function namingMenu(label, key, current) {
 // (neo-plus/fonts.js), the choices go to the book, not to NEO's library-wide
 // setting. "Font and Drop Cap for This Book Only" turns that on and off.
 let fontState = { open: false, own: false };
+// the open book's Master Manuscript layout (null: no book open)
+let masterLayout = null;
 const DROPCAPS = [['Literary', 'literary'], ['Fantasy', 'fantasy'], ['Sci-Fi', 'scifi'], ['Off', 'none']];
 function bookFontsMenu(template) {
   const format = template.find((m) => m && Array.isArray(m.submenu) && m.submenu.some((i) => i && i.label === t('Body Font')));
@@ -625,6 +632,38 @@ function bookFontsMenu(template) {
 
 // The Google Drive menu, before Help. `rebuild` is main.js's buildMenu, so
 // the menu can show what's connected after a change.
+// File → Export, as NEO+ keeps it: Manuscript Format always there (the
+// submission copy); the Master Manuscript in Drive is the reading copy, so
+// NEO's PDF and Word go, and EPUB and the KDP paperback (a book's design is
+// a designer's job) go too. Plain Text, Markdown and Web Page stay behind
+// Show More Features, as in NEO. Taken out of the menu, not out of NEO, so
+// NEO's own updates still merge. A script's Export menu is left as it is.
+const HIDDEN_EXPORTS = new Set(['pdf', 'docx', 'epub', 'paperback']);
+const exportFormat = (item) => {
+  const m = item && typeof item.click === 'function' && /type:\s*'export',\s*format:\s*'(\w+)'/.exec(String(item.click));
+  return m ? m[1] : null;
+};
+function trimExports(template) {
+  const walk = (items) => {
+    for (const it of items || []) {
+      if (!it || !Array.isArray(it.submenu)) continue;
+      const formats = it.submenu.map(exportFormat);
+      if (formats.includes('manuscript') && !formats.includes('fountain')) {
+        let list = it.submenu.filter((x, i) => !HIDDEN_EXPORTS.has(formats[i]));
+        for (const x of list) if (exportFormat(x) === 'manuscript') delete x.more;
+        // the always-there item first; no separator left leading, trailing or doubled
+        list = [...list.filter((x) => exportFormat(x) === 'manuscript'), { type: 'separator' }, ...list.filter((x) => exportFormat(x) !== 'manuscript')];
+        list = list.filter((x, i, a) => !(x.type === 'separator' && (i === 0 || i === a.length - 1 || (a[i - 1] && a[i - 1].type === 'separator'))));
+        it.submenu = list;
+        return true;
+      }
+      if (walk(it.submenu)) return true;
+    }
+    return false;
+  };
+  walk(template);
+}
+
 function extendAppMenu(template, rebuild) {
   if (typeof rebuild === 'function') rebuildMenu = rebuild;
   let st;
@@ -674,6 +713,14 @@ function extendAppMenu(template, rebuild) {
       { type: 'separator' },
       namingMenu(t('Name Book Folders By'), 'nameBy', nameBy()),
       namingMenu(t('Name the Master Manuscript By'), 'masterNameBy', masterNameBy()),
+      {
+        label: t('Master Manuscript Layout (This Book)'),
+        enabled: !!masterLayout,
+        submenu: [['manuscript', t('Manuscript (double-spaced, for marking up)')], ['reading', t('Reading (closer lines, for reading on a screen)')]].map(([v, l]) => ({
+          label: l, type: 'radio', checked: (masterLayout || 'manuscript') === v,
+          click: () => sendToWindow({ type: 'nd-master-layout', value: v })
+        }))
+      },
       { type: 'separator' },
       { label: t('Disconnect Google Drive'), click: () => disconnect() }
     );
@@ -682,6 +729,7 @@ function extendAppMenu(template, rebuild) {
   }
   const menu = { label: t('Google Drive'), submenu: items };
   const out = [...template];
+  try { trimExports(out); } catch (err) { logError('export menu', err); }
   try { bookFontsMenu(out); } catch (err) { logError('fonts menu', err); }
   try {
     const help0 = out.findIndex((m) => m && m.role === 'help' || (m && m.label === t('Help')));
@@ -715,4 +763,5 @@ function extendAppMenu(template, rebuild) {
   return out;
 }
 
-module.exports = { extendTextMenu, extendAppMenu, LATEST_RELEASE_API, _drive: () => getDrive() }; // (_drive: tests)
+module.exports = {
+  trimExports, extendTextMenu, extendAppMenu, LATEST_RELEASE_API, _drive: () => getDrive() }; // (_drive: tests)

@@ -20,6 +20,8 @@
 //     sa sb  space above / below, in points
 //     sz     type size, in points
 //     ls     line spacing, in percent (200 = double)
+//     hd     (only on a heading in the Master) '1' … '6': a Docs heading, so
+//            the Doc's outline lists it (the paragraph keeps its own look)
 //     li     (only on a list item) 'ul' or 'ol' and its level, 'ul0' … 'ol8':
 //            a Google Docs bullet (the notes Docs; neo-plus/richnotes.js)
 //
@@ -64,6 +66,7 @@
     if ((out.align === 'center' || out.align === 'right') && out.ind === 'normal') out.ind = 'flush';
     // a list item: its bullet sets it in, nothing else does
     if (LI.test(b.li || '')) Object.assign(out, { li: b.li, ind: 'flush', align: 'left' });
+    if (HD.test(String(b.hd || '')) && out.k === 'p') out.hd = String(b.hd);
     out.marks = normMarks(b.marks || [], out.text.length);
     return out;
   }
@@ -87,7 +90,13 @@
     return out;
   }
 
-  const blockKey = (b) => JSON.stringify(b.li ? [b.k, b.text, b.marks, b.align, b.ind, b.pb, b.sa, b.sb, b.sz, b.ls, b.li] : [b.k, b.text, b.marks, b.align, b.ind, b.pb, b.sa, b.sb, b.sz, b.ls]);
+  const blockKey = (b) => {
+    const k = [b.k, b.text, b.marks, b.align, b.ind, b.pb, b.sa, b.sb, b.sz, b.ls];
+    if (b.li) k.push(b.li);
+    if (b.hd) k.push('h' + b.hd);
+    return JSON.stringify(k);
+  };
+  const HD = /^[1-6]$/;
   const LI = /^(ul|ol)[0-8]$/;
   const sameBlock = (a, b) => blockKey(a) === blockKey(b);
 
@@ -194,8 +203,9 @@
         i = j;
       }
       const li = bulletOf(doc, el.paragraph.bullet);
+      const hm = opts.headings && /^HEADING_([1-6])$/.exec((el.paragraph.paragraphStyle || {}).namedStyleType || '');
       const block = text.trim() === '' && k !== 'brk' && !li && !(opts.keepEmpty && text === '') ? null : normalize({
-        k, text, marks, align, ind, li,
+        k, text, marks, align, ind, li, hd: hm ? hm[1] : undefined,
         pb: !!ps.pageBreakBefore, sa: mag(ps.spaceAbove), sb: mag(ps.spaceBelow),
         sz: sz || SIZE, ls: ps.lineSpacing || 100
       });
@@ -224,7 +234,7 @@
       return {
         updateParagraphStyle: {
           range: { startIndex: start, endIndex: end },
-          paragraphStyle: { namedStyleType: 'NORMAL_TEXT', alignment: 'START', lineSpacing: b.ls, spaceAbove: PT(b.sa), spaceBelow: PT(b.sb), pageBreakBefore: b.pb },
+          paragraphStyle: { namedStyleType: b.hd ? 'HEADING_' + b.hd : 'NORMAL_TEXT', alignment: 'START', lineSpacing: b.ls, spaceAbove: PT(b.sa), spaceBelow: PT(b.sb), pageBreakBefore: b.pb },
           fields: 'namedStyleType,alignment,lineSpacing,spaceAbove,spaceBelow,pageBreakBefore'
         }
       };
@@ -233,7 +243,7 @@
       updateParagraphStyle: {
         range: { startIndex: start, endIndex: end },
         paragraphStyle: {
-          namedStyleType: 'NORMAL_TEXT',
+          namedStyleType: b.hd ? 'HEADING_' + b.hd : 'NORMAL_TEXT',
           alignment: ALIGN_TO_DOCS[b.align] || 'START',
           lineSpacing: b.ls,
           spaceAbove: PT(b.sa),
@@ -318,7 +328,7 @@
   function editRequests(doc, want, profile) {
     want = want.map(normalize);
     // a blank line is a paragraph too (an empty one), in every Doc
-    const rd = readDoc(doc, { keepEmpty: true });
+    const rd = readDoc(doc, { keepEmpty: true, headings: want.some((b) => b.hd) });
     const requests = [];
     const lastPara = rd.paras[rd.paras.length - 1];
     if (!lastPara || lastPara.text !== '') {
