@@ -809,6 +809,9 @@ test('a part is a folder holding its chapters; the Master gets a part page', asy
   assert.equal(lead.text, '');
   assert.equal(lead.ps.pageBreakBefore, true, 'the part\'s page starts with the line that sets it down');
   assert.ok(lead.ps.spaceBelow.magnitude >= 144);
+  // a Docs heading would keep with the chapter's page after it, and leave a blank page: not here
+  assert.equal(partHead.ps.keepWithNext, false);
+  assert.equal(partHead.ps.pageBreakBefore, false);
   assert.deepEqual([partHead.runs[0].textStyle.fontSize.magnitude, !!partHead.runs[0].textStyle.bold, !!partHead.runs[0].textStyle.italic], [20, true, false]);
   const partTitle = find('The Crossing');
   assert.deepEqual([partTitle.runs[0].textStyle.fontSize.magnitude, !!partTitle.runs[0].textStyle.bold, !!partTitle.runs[0].textStyle.italic], [14, false, true]);

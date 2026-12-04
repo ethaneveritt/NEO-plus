@@ -235,8 +235,8 @@
       return {
         updateParagraphStyle: {
           range: { startIndex: start, endIndex: end },
-          paragraphStyle: { namedStyleType: b.hd ? 'HEADING_' + b.hd : 'NORMAL_TEXT', alignment: 'START', lineSpacing: b.ls, spaceAbove: PT(b.sa), spaceBelow: PT(b.sb), pageBreakBefore: b.pb },
-          fields: 'namedStyleType,alignment,lineSpacing,spaceAbove,spaceBelow,pageBreakBefore'
+          paragraphStyle: { namedStyleType: b.hd ? 'HEADING_' + b.hd : 'NORMAL_TEXT', alignment: 'START', lineSpacing: b.ls, spaceAbove: PT(b.sa), spaceBelow: PT(b.sb), pageBreakBefore: b.pb, keepWithNext: false },
+          fields: 'namedStyleType,alignment,lineSpacing,spaceAbove,spaceBelow,pageBreakBefore,keepWithNext'
         }
       };
     }
@@ -254,9 +254,14 @@
           indentFirstLine: PT(b.k === 'p' && (b.ind === 'normal' || b.ind === 'poetry' || b.ind === 'quote') ? INDENT : 0),
           indentStart: PT(b.ind === 'poetry' || b.ind === 'quote' ? INDENT : 0),
           indentEnd: PT(b.ind === 'quote' ? INDENT : 0), // NEO+: a block quote, inset from both sides (an epigraph)
-          pageBreakBefore: b.pb
+          pageBreakBefore: b.pb,
+          // a Docs heading keeps with the paragraph after it by default; with
+          // a page break before that one (a part's page, then a chapter),
+          // Docs pushes the heading onto a page of its own and leaves the one
+          // before it blank. Nothing here keeps with the next.
+          keepWithNext: false
         },
-        fields: 'namedStyleType,alignment,lineSpacing,spaceAbove,spaceBelow,indentFirstLine,indentStart,indentEnd,pageBreakBefore'
+        fields: 'namedStyleType,alignment,lineSpacing,spaceAbove,spaceBelow,indentFirstLine,indentStart,indentEnd,pageBreakBefore,keepWithNext'
       }
     };
   }
