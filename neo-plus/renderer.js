@@ -251,6 +251,13 @@
   // NEO's own Word export lays a book out (title page, contents, a page per
   // part) in the chapters' own look.
   const tocMarks = (text, italicFrom) => (italicFrom < text.length ? [[italicFrom, text.length, 'i']] : []);
+  // A page that starts a little way down (a part's page, an epigraph, a
+  // dedication): Google Docs drops the space above a paragraph at the top
+  // of a page, so the page break is an empty line whose space below holds
+  // the words down, about a third of the way.
+  const PAGE_DROP = 180;
+  const spacer = (gap) => ({ k: 'p', text: '', pb: true, sa: 0, sb: gap, sz: 12, ls: 100, ind: 'flush' });
+
   function bookModel() {
     if (!book.uuid) { book.uuid = crypto.randomUUID(); saveMeta(); }
     const entries = [];
@@ -298,9 +305,10 @@
         toc.push(m({ k: 'p', text: partName, marks: tocMarks(partName, partFrom), ind: 'flush', sa: 12 }, partName));
         // the part's page, set like the title page: a little way down a new
         // page, "PART I:" 20 pt bold over its title, 14 pt italic
+        body.push(m(spacer(PAGE_DROP), partName));
         heads.forEach((h, i) => body.push(m(i
           ? { k: 'p', text: h.text, marks: [[0, h.text.length, 'i']], align: 'center', sz: 14, ls: 100 }
-          : { ...h, pb: true, sa: 72, sz: 20, ls: 100, hd: '1' }, partName)));
+          : { ...h, sa: 0, sz: 20, ls: 100, hd: '1' }, partName)));
         for (const b of blocks) body.push(m(b, partName));
         if (blocks.length) entries.push({ chId, kind, heads, name: partName, label: partName, section, blocks, part: chId });
         continue;
@@ -334,9 +342,10 @@
       // an epigraph as neo-plus/epigraph.js sets it everywhere: centered when
       // short, a block quote when long, its attribution upright
       const shown = ownPage && kind === 'epigraph' && window.NeoPlusEpigraph ? window.NeoPlusEpigraph.look(blocks) : null;
+      if (ownPage && blocks.length) body.push(m(spacer(PAGE_DROP), name));
       blocks.forEach((b, i) => {
         const set = shown ? shown[i] : ownPage ? look(b) : b;
-        body.push(m(i === 0 && (ownPage || !heads.length) ? { ...set, pb: true, ...(ownPage ? { sa: Math.max(set.sa || 0, 144) } : {}) } : set, name));
+        body.push(m(i === 0 && !ownPage && !heads.length ? { ...set, pb: true } : i === 0 && ownPage ? { ...set, sa: 0 } : set, name));
       });
     }
     // the title page, as NEO's export sets it: title, subtitle, author
@@ -348,12 +357,16 @@
     // manuscript's double spacing, or Reading: closer lines for reading on
     // a screen, a little more room above each chapter's heading
     if (book.ndMasterLayout === 'reading') {
+      const out = [];
       for (const x of body) {
         const b = x.b;
-        if (b.k !== 'p') continue;
-        if (b.hd === '2') x.b = { ...b, sa: Math.max(b.sa || 0, 48), sb: Math.max(b.sb || 0, 18) };
-        else if ((b.ls || 200) >= 200) x.b = { ...b, ls: 150 };
+        if (b.k !== 'p') { out.push(x); continue; }
+        // (room above a heading at the top of a page: the line it starts with)
+        if (b.hd === '2' && b.pb) { out.push(m(spacer(54), x.owner), m({ ...b, pb: false, sa: 0, sb: Math.max(b.sb || 0, 18) }, x.owner)); continue; }
+        out.push((b.ls || 200) >= 200 ? m({ ...b, ls: 150 }, x.owner) : x);
       }
+      body.length = 0;
+      body.push(...out);
     }
     master.push(...body);
     return {

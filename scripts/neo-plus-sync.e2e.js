@@ -647,8 +647,14 @@ test('in the Master, an epigraph page after the last chapter starts a page of it
   const m = await fake({ do: 'doc', id: (await master()).id });
   const para = m.body.content.filter((e) => e.paragraph).find((e) => e.paragraph.elements.map((x) => x.textRun.content).join('').startsWith('The sea keeps'));
   assert.ok(para, 'the epigraph is in the Master');
-  assert.equal(para.paragraph.paragraphStyle.pageBreakBefore, true);
-  assert.ok(para.paragraph.paragraphStyle.spaceAbove.magnitude >= 144);
+  // a page of its own, its words set down a third of the way: the page
+  // starts with an empty line whose space below holds them there (Google
+  // Docs drops the space above a paragraph at the top of a page)
+  const all0 = m.body.content.filter((e) => e.paragraph);
+  const before = all0[all0.indexOf(para) - 1];
+  assert.equal(before.paragraph.elements.map((x) => x.textRun.content).join(''), '\n');
+  assert.equal(before.paragraph.paragraphStyle.pageBreakBefore, true);
+  assert.ok(before.paragraph.paragraphStyle.spaceBelow.magnitude >= 144);
   // set as NEO shows it: centered, in italic (no "Epigraph" heading)
   assert.equal(para.paragraph.paragraphStyle.alignment, 'CENTER');
   assert.equal(para.paragraph.elements[0].textRun.textStyle.italic, true);
@@ -715,7 +721,9 @@ test('the Master: chapters are Docs headings (its outline lists them); Reading l
   await sync();
   ps = await read();
   assert.ok(prose().length && prose().every((e) => e.paragraph.paragraphStyle.lineSpacing === 150), 'closer lines');
-  assert.ok(ps.filter((e) => /^HEADING_2/.test(e.paragraph.paragraphStyle.namedStyleType)).every((e) => e.paragraph.paragraphStyle.spaceAbove.magnitude >= 48));
+  // more room above each chapter: the empty line its page starts with
+  const heads2 = ps.filter((e) => /^HEADING_2/.test(e.paragraph.paragraphStyle.namedStyleType));
+  assert.ok(heads2.length && heads2.every((e) => { const p = ps[ps.indexOf(e) - 1]; return text(p) === '' && p.paragraph.paragraphStyle.pageBreakBefore && p.paragraph.paragraphStyle.spaceBelow.magnitude >= 48; }));
   const reading = JSON.stringify(ps);
   await sync();
   assert.equal(JSON.stringify(await read()), reading, 'settled');
@@ -797,7 +805,10 @@ test('a part is a folder holding its chapters; the Master gets a part page', asy
   const tocCh = paras.find((x) => /^Chapter 1: Cold Front/.test(x.text) && !x.ps.pageBreakBefore);
   assert.deepEqual(tocCh.runs.map((r) => [r.content.replace(/\n$/, ''), !!r.textStyle.italic, !!r.textStyle.bold]).slice(0, 2), [['Chapter 1: ', false, false], [tocCh.runs[1].content.replace(/\n$/, ''), true, false]]);
   const partHead = find('PART I:');
-  assert.equal(partHead.ps.pageBreakBefore, true);
+  const lead = paras[paras.indexOf(partHead) - 1];
+  assert.equal(lead.text, '');
+  assert.equal(lead.ps.pageBreakBefore, true, 'the part\'s page starts with the line that sets it down');
+  assert.ok(lead.ps.spaceBelow.magnitude >= 144);
   assert.deepEqual([partHead.runs[0].textStyle.fontSize.magnitude, !!partHead.runs[0].textStyle.bold, !!partHead.runs[0].textStyle.italic], [20, true, false]);
   const partTitle = find('The Crossing');
   assert.deepEqual([partTitle.runs[0].textStyle.fontSize.magnitude, !!partTitle.runs[0].textStyle.bold, !!partTitle.runs[0].textStyle.italic], [14, false, true]);

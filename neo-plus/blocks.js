@@ -135,7 +135,8 @@
   // or end, none beside a *** (the break is the space there), and one where
   // there were several. get(x): the block of a list item.
   function tidyBlanks(list, get = (x) => x) {
-    const blank = (x) => { const b = x && get(x); return !!b && b.k === 'p' && b.text === ''; };
+    // (an empty line that starts a page, the Master's way of setting a page's words down, stays)
+    const blank = (x) => { const b = x && get(x); return !!b && b.k === 'p' && b.text === '' && !b.pb; };
     const brk = (x) => { const b = x && get(x); return !!b && b.k === 'brk'; };
     const out = [];
     for (let i = 0; i < list.length; i++) {
