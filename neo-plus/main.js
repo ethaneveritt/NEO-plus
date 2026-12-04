@@ -636,7 +636,7 @@ function bookFontsMenu(template) {
 // submission copy); the Master Manuscript in Drive is the reading copy, so
 // NEO's PDF and Word go, and EPUB and the KDP paperback (a book's design is
 // a designer's job) go too. Plain Text, Markdown and Web Page stay behind
-// Show More Features, as in NEO. Taken out of the menu, not out of NEO, so
+// NEO's own switch (Options → More exports), as in NEO. Taken out of the menu, not out of NEO, so
 // NEO's own updates still merge. A script's Export menu is left as it is.
 const HIDDEN_EXPORTS = new Set(['pdf', 'docx', 'epub', 'paperback']);
 const exportFormat = (item) => {
@@ -650,7 +650,8 @@ function trimExports(template) {
       const formats = it.submenu.map(exportFormat);
       if (formats.includes('manuscript') && !formats.includes('fountain')) {
         let list = it.submenu.filter((x, i) => !HIDDEN_EXPORTS.has(formats[i]));
-        for (const x of list) if (exportFormat(x) === 'manuscript') delete x.more;
+        // (NEO's switch for it: Show More Features before NEO 2, Options → More exports since)
+        for (const x of list) if (exportFormat(x) === 'manuscript') { delete x.more; delete x.feature; }
         // the always-there item first; no separator left leading, trailing or doubled
         list = [...list.filter((x) => exportFormat(x) === 'manuscript'), { type: 'separator' }, ...list.filter((x) => exportFormat(x) !== 'manuscript')];
         list = list.filter((x, i, a) => !(x.type === 'separator' && (i === 0 || i === a.length - 1 || (a[i - 1] && a[i - 1].type === 'separator'))));

@@ -52,10 +52,10 @@ const menuItems = () => {
   return ex.submenu.items.filter((i) => i.visible !== false && i.type !== 'separator').map((i) => i.label);
 };
 
-test('File → Export: Manuscript Format always; no PDF, Word, EPUB or paperback; text, Markdown and web page behind Show More Features', async () => {
+test('File → Export: Manuscript Format always; no PDF, Word, EPUB or paperback; text, Markdown and web page behind NEO\'s More exports', async () => {
   let labels = menuItems();
   assert.deepEqual(labels, ['Manuscript Format…'], JSON.stringify(labels));
-  await js(`setMoreFeatures(true)`);
+  await js(`(() => { if (typeof setMoreFeatures === 'function') return setMoreFeatures(true); library.features = { ...(library.features || {}), exports: true }; reportFeatures(); })()`);
   await until(async () => { try { return menuItems().length > 1; } catch { return false; } }, 5000);
   labels = menuItems();
   {
@@ -63,7 +63,7 @@ test('File → Export: Manuscript Format always; no PDF, Word, EPUB or paperback
     assert.ok(labels.includes('Plain Text (.txt)') && labels.includes('Markdown (.md)'), JSON.stringify(labels));
     for (const gone of ['PDF (.pdf)', 'Word (.docx)', 'EPUB (.epub)', 'Paperback for KDP…']) assert.ok(!labels.includes(gone), gone);
   }
-  await js(`setMoreFeatures(false)`);
+  await js(`(() => { if (typeof setMoreFeatures === 'function') return setMoreFeatures(false); library.features = { ...(library.features || {}), exports: false }; reportFeatures(); })()`);
   await until(async () => menuItems().length === 1, 5000);
 });
 

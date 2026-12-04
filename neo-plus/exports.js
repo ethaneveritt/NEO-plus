@@ -3,7 +3,8 @@
 // File → Export keeps Manuscript Format (the submission copy) always in
 // view; the Master Manuscript in Drive is the reading copy, so NEO's PDF
 // and Word aren't offered, nor EPUB and the KDP paperback (neo-plus/main.js
-// trims the menu; this trims the shelf's Export… the same way). Nothing of
+// trims the menu; this trims the shelf's Export… the same way). Plain
+// Text, Markdown and Web Page come with NEO's own switch, Options → More exports. Nothing of
 // NEO's is taken out, only not offered, so NEO's updates still merge.
 //
 // And a chapter, ready for a web serial (Royal Road, AO3, Wattpad,
@@ -17,6 +18,14 @@
 (function () {
   'use strict';
   const HIDDEN = new Set(['pdf', 'docx', 'epub', 'paperback']);
+  // NEO's switch for its extra exports: Options → More exports (NEO 2), or
+  // Show More Features before it
+  const extrasOn = () => (typeof featureOn === 'function' ? featureOn('exports') : typeof moreOn === 'function' ? moreOn() : true);
+  // Options says what that switch now brings (Manuscript Format is always there)
+  try {
+    const f = typeof FEATURES !== 'undefined' && Array.isArray(FEATURES) ? FEATURES.find((x) => x.key === 'exports') : null;
+    if (f) f.desc = tk('Plain text, Markdown and web page, and Import Chapters. (Manuscript Format is always in File → Export.)');
+  } catch { /* NEO without Options */ }
 
   // ---- the shelf's Export… (a book's chooser offers the paperback; a
   // chapter's doesn't, and gets no Manuscript Format: that's the whole book)
@@ -37,12 +46,12 @@
       return own.apply(this, arguments);
     };
   }
-  // a chapter's Export Chapter…: with Show More Features off, nothing is
+  // a chapter's Export Chapter…: with More exports off, nothing is
   // left to offer there (Copy for the Web is the chapter's way out)
   if (typeof window.popMenu === 'function') {
     const own = window.popMenu;
     window.popMenu = function (x, y, items) {
-      if (Array.isArray(items) && typeof moreOn === 'function' && !moreOn()) {
+      if (Array.isArray(items) && !extrasOn()) {
         const at = items.findIndex((i) => i && i.value === 'export' && i.label === t('Export Chapter…'));
         if (at >= 0) {
           const list = [...items];

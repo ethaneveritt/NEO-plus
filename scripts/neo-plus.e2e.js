@@ -51,7 +51,10 @@ test('app data from before the rename is moved to neo-plus', async () => {
   assert.equal(fs.existsSync(path.join(tmp, 'app', 'neo-drive')), false);
 });
 
+// the chapter as it opened (NEO 2 turns straight quotes the typing way as a book opens)
+let asOpened = null;
 test('Fix Quotes rewrites the chapter and reports', async () => {
+  asOpened = await firstPara();
   await caretInChapter();
   menu({ type: 'nd-fixApostrophes' });
   await tick(300);
@@ -63,7 +66,9 @@ test('Fix Quotes rewrites the chapter and reports', async () => {
 test('Undo puts every mark back in one step', async () => {
   await js(`document.querySelector('.nd-undo').click()`);
   await tick(400);
-  assert.equal(await firstPara(), WRONG);
+  assert.equal(await firstPara(), asOpened);
+  assert.notEqual(asOpened, RIGHT);
+  void WRONG;
 });
 
 test('the fixed chapter is saved to disk', async () => {

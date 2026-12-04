@@ -121,7 +121,7 @@ test('a note with no italics or lists, stars and all, reads and saves as it was'
 });
 
 test('Outline cards: the list stays on the one card; ⌘I sets italic; Enter in a list adds an item', async () => {
-  await js(`(() => { library.moreFeatures = true; library.outlineView = 'cards'; renderOutline(); })()`);
+  await js(`(() => { library.moreFeatures = true; library.features = { ...(library.features || {}), cards: true }; library.outlineView = 'cards'; renderOutline(); })()`);
   await tick(600);
   const ch = await js('book.chapterOrder[1]');
   const cell = `document.querySelector('#outline-board .ob-cell[data-kind="chapter"][data-ch="${ch}"]')`;
@@ -152,7 +152,7 @@ test('Outline cards: the list stays on the one card; ⌘I sets italic; Enter in 
   assert.equal(await js(`book.chapterNotes[${JSON.stringify(ch)}]`), NOTE + '\n- the keeper *returns*');
   // the closed card shows the list too
   assert.equal(await js(`${text}.querySelectorAll('li').length`), 4);
-  await js(`(() => { library.moreFeatures = false; library.outlineView = 'list'; renderOutline(); })()`);
+  await js(`(() => { library.moreFeatures = false; library.features = { ...(library.features || {}), cards: false }; library.outlineView = 'list'; renderOutline(); })()`);
   await tick(300);
 });
 

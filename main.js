@@ -281,7 +281,8 @@ async function moveLibraryAndClose(win, from, to) {
       type: 'warning',
       message: t('Your books weren’t moved'),
       detail: (err && err.code === 'ECLOUD'
-        ? t('iCloud is still bringing NEO Pocket’s books to this Mac. Try again in a minute.')
+        ? t('iCloud is still bringing NEO Pocket’s books to this Mac. Try again in a minute.') + '\n\n' +
+          t('If this keeps happening: in Finder, open iCloud Drive, right-click the NEO Pocket folder and choose Download Now. Once it has come down, try again.')
         : String((err && err.message) || err)) + '\n\n' + t('Nothing was changed. Your books are still in:\n{dir}', { dir: from }),
       buttons: [t('OK')]
     });
@@ -532,9 +533,104 @@ function useLibraryDir(dir) {
 // back). Asked once: Try Again once it's there, Choose Folder…, or Continue
 // with the default folder for this session only; the choice stays saved.
 function isDir(dir) { try { return fs.statSync(dir).isDirectory(); } catch { return false; } }
+// What is at a path: 'yes', 'no' (nothing there), or 'blocked' (something may
+// be there, but NEO isn't allowed to look: macOS can close Documents to an
+// app after a system update until the writer lets it back in, #594)
+function pathState(p) {
+  try { fs.statSync(p); return 'yes'; } catch (err) { return isMissingFolder(err) ? 'no' : 'blocked'; }
+}
+// A library folder: 'library' (books or library.json there), 'empty',
+// 'none' (no folder) or 'blocked' (can't be looked into)
+function libraryFolderState(dir) {
+  const file = pathState(path.join(dir, 'library.json'));
+  if (file === 'yes') return 'library';
+  if (file === 'blocked') return 'blocked';
+  try {
+    const names = fs.readdirSync(dir);
+    return names.some((d) => d.startsWith('book-') || d.startsWith('library.json')) ? 'library' : 'empty';
+  } catch (err) {
+    return isMissingFolder(err) ? 'none' : 'blocked';
+  }
+}
+function bookCount(dir) {
+  try { return fs.readdirSync(dir).filter((d) => d.startsWith('book-') && isDir(path.join(dir, d))).length; } catch { return 0; }
+}
+const PRIVACY_SETTINGS = 'x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders';
+// A library NEO can't look into is asked about, never replaced: the books
+// are still there. Returns the folder to use (the same one once it opens,
+// or one the writer picks), or null to quit.
+function askLibraryBlocked(dir) {
+  while (pathState(dir) === 'blocked' || libraryFolderState(dir) === 'blocked') {
+    const mac = process.platform === 'darwin';
+    const buttons = mac
+      ? [t('Try Again'), t('Open Privacy Settings'), t('Choose Folder…'), t('Quit')]
+      : [t('Try Again'), t('Choose Folder…'), t('Quit')];
+    const r = dialog.showMessageBoxSync({
+      type: 'warning',
+      message: t('NEO can\'t open your library'),
+      detail: t('Your books are still in:\n{dir}', { dir }) + '\n\n' + (mac
+        ? t('macOS isn\'t letting NEO look in that folder, which can happen after a macOS update. In System Settings → Privacy & Security → Files & Folders, turn on Documents for NEO, then press Try Again.')
+        : t('NEO isn\'t allowed to look in that folder. Check that NEO may open it, then press Try Again.')),
+      buttons,
+      defaultId: 0,
+      cancelId: buttons.length - 1
+    });
+    const pick = buttons[r];
+    if (pick === t('Quit')) return null;
+    if (pick === t('Open Privacy Settings')) {
+      try { require('electron').shell.openExternal(PRIVACY_SETTINGS).catch(() => {}); } catch { /* the words say where */ }
+    } else if (pick === t('Choose Folder…')) {
+      const picked = dialog.showOpenDialogSync({
+        title: t('Choose a folder for your NEO library'),
+        defaultPath: os.homedir(),
+        properties: ['openDirectory', 'createDirectory']
+      });
+      if (picked && picked[0]) { useLibraryDir(picked[0]); return picked[0]; }
+    }
+  }
+  return dir;
+}
+// A library that moved beside Documents by itself while Documents was closed
+// to NEO (#594: older NEOs then started a fresh, empty one, and kept it),
+// with the writer's books back in reach in Documents: asked once per folder.
+function offerDocumentsLibrary() {
+  const settings = readSettings();
+  if (!settings.libraryDir || settings.keepLibraryDir === settings.libraryDir) return;
+  if (path.resolve(LIBRARY_DIR) !== path.resolve(settings.libraryDir)) return;
+  const docs = path.join(app.getPath('documents'), 'NEO Library');
+  if (path.resolve(docs) === path.resolve(LIBRARY_DIR)) return;
+  if (pathState(path.join(docs, 'library.json')) !== 'yes') return;
+  const here = bookCount(LIBRARY_DIR);
+  const there = bookCount(docs);
+  // only a library NEO put beside Documents itself, or one with no books yet
+  const ownSpot = path.resolve(LIBRARY_DIR) === path.resolve(path.join(app.getPath('home'), 'NEO Library'));
+  if (there <= here || (here > 0 && !ownSpot)) return;
+  const r = dialog.showMessageBoxSync({
+    type: 'question',
+    message: t('Your books are in your Documents folder'),
+    detail: t('NEO has been using:\n{dir}\n\nYour library with {n} books is in:\n{docs}', { dir: LIBRARY_DIR, n: there, docs }),
+    buttons: [t('Open My Books'), t('Stay Here')],
+    defaultId: 0,
+    cancelId: 1
+  });
+  if (r === 0) {
+    delete settings.libraryDir;
+    delete settings.keepLibraryDir;
+    LIBRARY_DIR = docs;
+    LIBRARY_FILE = path.join(LIBRARY_DIR, 'library.json');
+  } else {
+    settings.keepLibraryDir = settings.libraryDir;
+  }
+  try { writeSettings(settings); } catch (err) { logError('settings', err); }
+}
 function awaitChosenLibrary(chosen) {
   const fallback = path.join(app.getPath('documents'), 'NEO Library');
   while (!isDir(chosen)) {
+    if (pathState(chosen) === 'blocked') {
+      const dir = askLibraryBlocked(chosen);
+      if (!dir) { libraryQuit = true; return chosen; }
+      return dir;
+    }
     const r = dialog.showMessageBoxSync({
       type: 'warning',
       message: t('NEO can\'t save in your library folder'),
@@ -570,11 +666,19 @@ function announceLibraryFallback() {
 }
 // At startup, before any window: a library that can't be written is said
 // plainly, once, with a way out — not a hiccup at "Start writing"
+let libraryQuit = false;
 function checkLibraryWritable() {
   // (only where it can happen: on Windows, and anywhere before a first
   // library exists; a synced library elsewhere isn't sent a test file
   // every launch)
-  if (process.platform !== 'win32' && fs.existsSync(LIBRARY_FILE)) return;
+  if (libraryQuit || (process.platform !== 'win32' && fs.existsSync(LIBRARY_FILE))) return;
+  // A library NEO isn't allowed to look into is not a missing one (#594).
+  // Starting a fresh library beside it would look as if every book had gone.
+  if (libraryFolderState(LIBRARY_DIR) === 'blocked') {
+    const dir = askLibraryBlocked(LIBRARY_DIR);
+    if (!dir) { libraryQuit = true; return; }
+    if (process.platform !== 'win32' && fs.existsSync(LIBRARY_FILE)) return;
+  }
   // A first library that Documents can't hold goes beside it. Never when a
   // library already lives here or the writer picked this folder: their books
   // stay where they are, and the question below is theirs to answer.
@@ -611,12 +715,28 @@ function checkLibraryWritable() {
 // Later on (the protection switched on mid-session), a refused save says so
 // once. The words stay on the page; NEO saves them as soon as it may.
 let blockedShown = false;
+// A refusal is said only once it lasts: a file a sync app held for a moment
+// (Dropbox, #474) is saved on the next try, and the writer never needs to
+// hear of it. A write that goes through in the meantime clears it.
+let blockedSince = 0;
+// longer than the window's 20-second save tick, so the words are tried again first
+let BLOCKED_GRACE = 25000; // (a test shortens it)
 function reportBlockedWrite(err) {
   if (blockedShown || !isBlockedWrite(err)) return;
   // the library's own files only (an export to a protected folder is the
   // export's business)
   const rel = err.path ? path.relative(LIBRARY_DIR, err.path) : '..';
   if (rel.startsWith('..') || path.isAbsolute(rel)) return;
+  if (!blockedSince) {
+    blockedSince = Date.now();
+    const timer = setTimeout(() => { if (blockedSince) showBlockedWrite(err); }, BLOCKED_GRACE);
+    if (timer.unref) timer.unref();
+    return;
+  }
+  if (Date.now() - blockedSince >= BLOCKED_GRACE) showBlockedWrite(err);
+}
+function showBlockedWrite(err) {
+  if (blockedShown) return;
   blockedShown = true;
   const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
   const opts = {
@@ -718,19 +838,23 @@ function writeCatalog() {
 // glance never reaches the writer as "NEO can't save". A folder that really
 // refuses writes still fails, and is still explained.
 const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-function renameIntoPlace(from, to) {
+// On Windows a sync app (Dropbox, OneDrive) or an antivirus can hold a file
+// for a moment while it reads it: the step is tried again for a second or so
+// before it counts as refused (#474)
+function retryHeld(step) {
   for (let wait = 5; ; wait *= 2) {
-    try { return fs.renameSync(from, to); } catch (err) {
-      if (process.platform !== 'win32' || wait > 320 || !['EPERM', 'EACCES', 'EBUSY'].includes(err.code)) throw err;
+    try { return step(); } catch (err) {
+      if (process.platform !== 'win32' || wait > 640 || !['EPERM', 'EACCES', 'EBUSY'].includes(err.code)) throw err;
       sleepSync(wait);
     }
   }
 }
+function renameIntoPlace(from, to) { return retryHeld(() => fs.renameSync(from, to)); }
 
 function writeFileDurable(file, data) {
   const tmp = file + '.tmp';
   const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
-  const fd = fs.openSync(tmp, 'w');
+  const fd = retryHeld(() => fs.openSync(tmp, 'w'));
   try {
     // a write can take less than it was given; keep going until every byte
     // is down, and never swap in a file that's only partly written
@@ -744,6 +868,7 @@ function writeFileDurable(file, data) {
     fs.closeSync(fd);
   }
   renameIntoPlace(tmp, file);
+  if (blockedSince && insideFolder(file, LIBRARY_DIR)) blockedSince = 0; // the library takes writes again
   // the swap itself, on systems that let a folder be pushed too
   if (process.platform !== 'win32') {
     try { const d = fs.openSync(path.dirname(file), 'r'); try { fs.fsyncSync(d); } finally { fs.closeSync(d); } } catch { /* fine */ }
@@ -815,6 +940,7 @@ function cloudError(file) {
 // asks iCloud to bring files down, in the background: each file once at a
 // time, a few asks at once however many there are
 const cloudAsked = new Set();
+const CLOUD_READ_WAIT = 120000;
 const cloudQueue = [];
 let cloudAsking = 0;
 function requestDownload(files) {
@@ -826,10 +952,23 @@ function requestDownload(files) {
   while (cloudAsking < 4 && cloudQueue.length) {
     const f = cloudQueue.shift();
     cloudAsking++;
-    const done = () => { cloudAsking--; cloudAsked.delete(f); requestDownload([]); };
+    let finished = false;
+    const done = () => { if (finished) return; finished = true; cloudAsking--; cloudAsked.delete(f); requestDownload([]); };
+    // brctl can't always start a download (it does nothing on some Macs,
+    // #586). Reading the file makes macOS fetch it, so a small process of
+    // its own reads it: only that process waits on iCloud, never NEO.
+    const read = () => {
+      if (!isCloudOnly(f)) return done();
+      let child;
+      try { child = require('child_process').spawn('/bin/cat', [f], { stdio: 'ignore' }); } catch { return done(); }
+      const timer = setTimeout(() => { try { child.kill(); } catch { /* gone */ } done(); }, CLOUD_READ_WAIT);
+      if (timer.unref) timer.unref();
+      child.on('exit', () => { clearTimeout(timer); done(); });
+      child.on('error', () => { clearTimeout(timer); done(); });
+    };
     try {
-      require('child_process').execFile('/usr/bin/brctl', ['download', f], { timeout: 60000 }, done);
-    } catch { done(); }
+      require('child_process').execFile('/usr/bin/brctl', ['download', f], { timeout: 60000 }, read);
+    } catch { read(); }
   }
 }
 // null when every file is here (the caller goes on at once, as always);
@@ -967,7 +1106,7 @@ ipcMain.handle('book:create', (_e, meta) => {
     created: new Date().toISOString(),
     modified: new Date().toISOString(),
     chapterOrder: [],
-    tabNames: { notes: 'Notes', outline: 'Outline' } // shown translated (see tabName in app.js)
+    tabNames: { notes: 'Notes', outline: 'Outline' } // shown translated (see tabName in app/)
   };
   writeJSON(path.join(dir, 'book.json'), book);
   fs.writeFileSync(path.join(dir, 'notes.html'), '');
@@ -1064,12 +1203,35 @@ function readBookMeta(bookId) {
   return rebuildBookMeta(bookId);
 }
 
-ipcMain.handle('book:writeMeta', (_e, bookId, meta) => {
+// `known` is every chapter the window holds or has held for this book. When
+// book.json on disk lists one it has never seen, another device added a
+// chapter since this window last looked: nothing is written, and the window
+// is told, so it takes the chapter in first. (book.json is saved whole at
+// every pause in typing; written blind, it dropped the other device's new
+// chapter from the book, its words left in a file no list named.)
+ipcMain.handle('book:writeMeta', (_e, bookId, meta, known) => {
+  const file = path.join(bookDir(bookId), 'book.json');
+  if (Array.isArray(known)) {
+    const unseen = unseenChapters(file, known);
+    if (unseen.length) return { unseen };
+  }
   meta.modified = new Date().toISOString();
-  writeJSON(path.join(bookDir(bookId), 'book.json'), meta);
+  writeJSON(file, meta);
   writeCatalog();
   return meta.modified;
 });
+
+// shared with Pocket's bridge (same rule)
+function unseenChapters(file, known) {
+  let disk = null;
+  try {
+    if (isCloudOnly(file)) return [];
+    disk = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch { return []; } // no book.json yet, or one that can't be read: nothing to compare
+  if (!disk || !Array.isArray(disk.chapterOrder)) return [];
+  const seen = new Set(known);
+  return disk.chapterOrder.filter((c) => typeof c === 'string' && !seen.has(c));
+}
 
 // {chapterId: mtime and size} for a book's chapter files — how refreshFromDisk
 // tells what changed without re-reading every chapter. The size is there
@@ -1099,8 +1261,8 @@ ipcMain.handle('chapter:read', (_e, bookId, chapterId) => {
 });
 
 // `expected` is the text the window last read or wrote for this chapter.
-// When the file holds something else (another device wrote it since, and
-// it isn't just an older copy of these words), nothing is written: the
+// When the file holds something else (another device wrote it since, even
+// if only formatting, order or a deletion changed), nothing is written: the
 // window is handed that text to keep as its own chapter first, so neither
 // version is lost to a save that happened before the next look at the disk.
 ipcMain.handle('chapter:write', (_e, bookId, chapterId, html, expected) => {
@@ -1118,20 +1280,15 @@ ipcMain.handle('chapter:write', (_e, bookId, chapterId, html, expected) => {
   writeFileDurable(file, html);
   return true;
 });
-// shared with Pocket's bridge (same rule): the disk copy differs from what
-// this device last knew, holds words, and has a word the new text lacks
+// shared with Pocket's bridge (same rule): the disk copy is not exactly what
+// this device last knew (`expected`) and is not already the new text (a
+// retry or an identical write), and it holds words. Any other revision,
+// formatting, order and deletions included, is a conflict: the disk text
+// is handed back to be kept as a twin before anything is replaced.
 function chapterDiverged(cur, expected, html) {
   if (cur === expected || cur === html) return false;
-  const bag = (h) => {
-    const m = new Map();
-    for (const w of String(h || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').split(/\s+/)) if (w) m.set(w, (m.get(w) || 0) + 1);
-    return m;
-  };
-  const there = bag(cur);
-  if (!there.size) return false;
-  const here = bag(html);
-  for (const [w, n] of there) if (n > (here.get(w) || 0)) return true;
-  return false;
+  const words = String(cur || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').trim();
+  return words !== '';
 }
 
 ipcMain.handle('chapter:delete', (_e, bookId, chapterId) => {
@@ -1140,21 +1297,52 @@ ipcMain.handle('chapter:delete', (_e, bookId, chapterId) => {
   return true;
 });
 
+// A notes or outline page (aux:*): the same revision contract as chapters.
+// A page the disk can't read is an error, never an empty page: an empty read
+// that is then saved would wipe the page.
+function readAuxFile(file) {
+  try { return fs.readFileSync(file, 'utf8'); } catch (err) {
+    if (err && err.code === 'ENOENT') return null;
+    throw err;
+  }
+}
+// The displaced disk text is kept as <page>.bak, or .bak2, .bak3 … when that
+// name holds other words. A retry that finds its own copy already there adds nothing.
+function keepAuxBackup(file, text) {
+  for (let n = 1; n < 1000; n++) {
+    const bak = file + (n === 1 ? '.bak' : '.bak' + n);
+    const have = readAuxFile(bak);
+    if (have === text) return bak;
+    if (have === null) { writeFileDurable(bak, text); return bak; }
+  }
+  throw new Error('too many kept copies of ' + path.basename(file));
+}
+
 ipcMain.handle('aux:read', (_e, bookId, name) => {
-  // name: 'notes' | 'outline'
+  // name: 'notes' | 'outline' | 'notes-<chapter>'
   const file = path.join(bookDir(bookId), libName(name) + '.html');
-  const read = () => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
+  const read = () => readAuxFile(file) || '';
   return afterLocal([file], read, () => '');
 });
 
-ipcMain.handle('aux:write', (_e, bookId, name, html) => {
+// `expected` is the text the window last read or wrote for this page (as for
+// chapter:write). When the file holds words the new text lacks, another device
+// wrote it since: the file's text is kept as a .bak beside the page before the
+// new text goes in, so neither version is lost. Returns {kept: '<name>.bak'}
+// when that happened, else true.
+ipcMain.handle('aux:write', (_e, bookId, name, html, expected) => {
   const file = path.join(bookDir(bookId), libName(name) + '.html');
   if (isCloudOnly(file)) { requestDownload([file]); throw cloudError(file); }
+  let kept = null;
+  if (typeof expected === 'string') {
+    const cur = readAuxFile(file);
+    if (cur !== null && chapterDiverged(cur, expected, html)) kept = keepAuxBackup(file, cur);
+  }
   writeFileDurable(file, html);
-  return true;
+  return kept ? { kept: path.basename(kept) } : true;
 });
 
-// Snapshots of a book (SNAPSHOTS in app.js): book-…/snapshots/<name>/ holds the
+// Snapshots of a book (SNAPSHOTS in app/saving.js): book-…/snapshots/<name>/ holds the
 // chapters that changed since the snapshot before it and, written last, its
 // snapshot.json. A snapshot's files are written once and never rewritten, so
 // a sync tool only ever sees new files arrive and two devices have nothing to
@@ -1191,6 +1379,16 @@ ipcMain.handle('snapshot:write', (_e, bookId, name, file, text) => {
   if (fs.existsSync(target)) return false; // written once
   fs.mkdirSync(path.dirname(target), { recursive: true });
   writeFileDurable(target, text);
+  return true;
+});
+// a snapshot the writer deletes goes to the system trash, where it can be
+// recovered (#581); NEO's own thinning (snapshot:remove) removes outright.
+// A trash that fails throws, and the folder stays.
+ipcMain.handle('snapshot:trash', async (_e, bookId, name) => {
+  const dir = snapshotDir(bookId, name);
+  if (!fs.existsSync(dir)) return true;
+  const { shell } = require('electron');
+  await shell.trashItem(dir);
   return true;
 });
 ipcMain.handle('snapshot:remove', (_e, bookId, name) => {
@@ -1590,7 +1788,7 @@ ipcMain.handle('export:save', async (_e, { format, defaultName, content, zipEntr
 
 // ---------------------------------------------------------------------------
 // Paperback for KDP: a print-ready interior PDF and a cover template sized
-// to it. The window builds the book's HTML (app.js, PRINT BOOK); this lays
+// to it. The window builds the book's HTML (app/print.js); this lays
 // it out in pages with Paged.js (print/), checks it against KDP's rules,
 // and prints both files.
 // ---------------------------------------------------------------------------
@@ -1645,7 +1843,7 @@ function hyphenateHtml(html, lang) {
   const hy = hyphenatorFor(lang);
   if (!hy) return html;
   const nouns = /^de\b/i.test(String(lang || ''));
-  // only the paragraphs app.js marked .hy (prose), text between tags only
+  // only the paragraphs the window marked .hy (prose), text between tags only
   return html.replace(/(<p\b[^>]*\bclass="[^"]*\bhy\b[^"]*"[^>]*>)([\s\S]*?)(<\/p>)/g, (m, open, inner, close) => {
     const parts = inner.split(/(<[^>]+>|&[#\w]+;)/);
     // the last word of the paragraph keeps its hyphens out of the last line
@@ -2088,6 +2286,7 @@ const CHAPTER_WORDS = new RegExp('^(' + [
   // on its own it is an English word, and "Capitol Hill was quiet." is prose
   'capitol(?=\\s+\\d)', 'capitolul', 'partea',
   'глава', 'пролог', 'эпилог', 'часть',                            // ru
+  'розділ', 'епілог', 'частина',                                   // uk (глава, пролог above)
   'κεφάλαιο', 'κεφαλαιο', 'πρόλογος', 'προλογος',
   'επίλογος', 'επιλογος', 'μέρος', 'μερος',
   'ραψωδία', 'ραψωδια',                                             // el
@@ -2130,7 +2329,7 @@ async function importFile(fp) {
   const ext = path.extname(fp).toLowerCase();
   let paras = [];
   // a script (Fountain, or Final Draft's XML) is read as it stands; the
-  // window sorts it into its elements (spFromFountain, spFromFdx in app.js)
+  // window sorts it into its elements (spFromFountain, spFromFdx in app/screenplay.js)
   if (ext === '.fountain' || ext === '.fdx') {
     return { name, script: ext.slice(1), source: fs.readFileSync(fp, 'utf8').replace(/^\uFEFF/, '') };
   }
@@ -2329,7 +2528,7 @@ ipcMain.handle('import:pick', async (_e, opts) => {
   const { canceled, filePaths } = await dialog.showOpenDialog(win, {
     title: chapters ? t('Bring chapters into this book') : t('Bring your manuscripts home'),
     properties: ['openFile', 'multiSelections'],
-    filters: [{ name: t('Manuscripts'), extensions: chapters || !moreState ? ['docx', 'txt', 'md'] : ['docx', 'txt', 'md', 'fountain', 'fdx'] }] // scripts: Show More Features
+    filters: [{ name: t('Manuscripts'), extensions: chapters ? ['docx', 'txt', 'md'] : ['docx', 'txt', 'md', 'fountain', 'fdx'] }]
   });
   if (canceled || !filePaths.length) return [];
   const out = [];
@@ -2471,9 +2670,22 @@ function createWindow() {
       spellcheck: true
     }
   });
+  if (process.platform === 'win32') {
+    win.on('query-session-end', holdUpdateForShutdown);
+    win.on('session-end', holdUpdateForShutdown);
+  }
   // a trial says so in the window bar
   if (TRY_DIR) win.on('page-title-updated', (e, title) => { e.preventDefault(); win.setTitle(title + ' (trial copy)'); });
   win.loadFile('index.html');
+  // NEO's window only ever shows NEO. A chapter's file can hold a link (one
+  // that came in a book folder from someone else, say), and clicked where the
+  // page is read-only, in History, it took the whole window to that address,
+  // which then held every key to the library this window has. Nothing
+  // navigates this window away, and nothing opens a second one from it.
+  win.webContents.on('will-navigate', (e, url) => {
+    if (url !== win.webContents.getURL()) e.preventDefault();
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   // The menu bar follows the real full-screen state, whoever changed it.
   // Electron only puts the bar back after a full screen it entered itself,
   // so once a window manager's own full-screen key had been used (Sway, i3),
@@ -2555,7 +2767,9 @@ const SPELL_LANGUAGES = {
   'ro': { label: 'Română', pkg: 'dictionary-ro' },
   'hu': { label: 'Magyar', pkg: 'dictionary-hu' },
   'ru': { label: 'Русский', pkg: 'dictionary-ru' },
+  'uk': { label: 'Українська', pkg: 'dictionary-uk' },
   'sv': { label: 'Svenska', pkg: 'dictionary-sv' },
+  'da': { label: 'Dansk', pkg: 'dictionary-da' },
   'el': { label: 'Ελληνικά', pkg: 'dictionary-el' }
 };
 
@@ -2748,6 +2962,21 @@ ipcMain.on('pagewidth:state', (_e, v) => {
   pageWidthState = v;
   try { buildMenu(); } catch (err) { logError('menu', err); }
 });
+// macOS only: hold a letter for the accent picker (View → Press and Hold for
+// Accents). Kept in settings.json; off unless the writer turns it on (the
+// picker once re-emitted held keys as phantom letters, so held keys repeat).
+function pressAndHoldOn() {
+  return process.platform === 'darwin' && readSettings().pressAndHold === true;
+}
+ipcMain.on('pressHold:get', (e) => { e.returnValue = pressAndHoldOn(); });
+function setPressAndHold(on) {
+  try { writeSettings({ ...readSettings(), pressAndHold: on }); } catch (err) { logError('settings', err); }
+  try {
+    require('electron').systemPreferences.setUserDefault('ApplePressAndHoldEnabled', 'boolean', on);
+  } catch (err) { logError('prefs', err); }
+  sendToWindow({ type: 'pressHold', value: on });
+  try { buildMenu(); } catch (err) { logError('menu', err); }
+}
 // View → Vim Keys shows whether they're on
 let vimState = false;
 ipcMain.on('vim:state', (_e, on) => {
@@ -2801,21 +3030,26 @@ ipcMain.on('style:state', (_e, style) => {
   try { buildMenu(); } catch (err) { logError('menu', err); }
 });
 
-// File → Show More Features: off, simple NEO leaves out the menu items
-// marked `more` (the window keeps their keys and choices out of sight too)
-let moreState = false;
-ipcMain.on('more:state', (_e, on) => {
-  on = !!on;
-  if (on === moreState) return;
-  moreState = on;
+// Options (the window's FEATURES): an item marked `feature: 'cards'` shows
+// only while that feature is on (the window keeps its keys and choices out
+// of sight too). Until the window reports, nothing behind a feature shows.
+let featuresState = {};
+ipcMain.on('features:state', (_e, on) => {
+  const next = on && typeof on === 'object' ? { ...on } : {};
+  if (JSON.stringify(next) === JSON.stringify(featuresState)) return;
+  featuresState = next;
   try { buildMenu(); } catch (err) { logError('menu', err); }
 });
-// a template without the `more` items, and without the separators they leave
-// at an end or side by side
-function simpleTemplate(items, more) {
-  const kept = items.filter((it) => more || !it.more).map((it) => {
-    const { more: _, ...item } = it;
-    return Array.isArray(item.submenu) ? { ...item, submenu: simpleTemplate(item.submenu, more) } : item;
+// the menu bar's Options items and the window's own controls
+ipcMain.handle('i18n:languages', () => ({ list: listLanguages(), current: uiLanguage }));
+ipcMain.on('i18n:set', (_e, code) => { if (typeof code === 'string') setUiLanguage(code); });
+ipcMain.on('pressHold:set', (_e, on) => setPressAndHold(!!on));
+// a template without the items of features that are off, and without the
+// separators they leave at an end or side by side
+function featureTemplate(items, features) {
+  const kept = items.filter((it) => !it.feature || !!features[it.feature]).map((it) => {
+    const { feature: _, ...item } = it;
+    return Array.isArray(item.submenu) ? { ...item, submenu: featureTemplate(item.submenu, features) } : item;
   });
   const shown = (it) => it.visible !== false;
   return kept.filter((it, i) => {
@@ -2863,6 +3097,8 @@ function buildMenu() {
       submenu: [
         { role: 'about', label: t('About NEO') },
         { type: 'separator' },
+        { label: t('Options…'), click: () => sendToWindow({ type: 'options' }) },
+        { type: 'separator' },
         { role: 'services', label: t('Services') },
         { type: 'separator' },
         { role: 'hide', label: t('Hide NEO') },
@@ -2882,24 +3118,15 @@ function buildMenu() {
             { label: 'Fountain (.fountain)', click: () => sendToWindow({ type: 'export', format: 'fountain' }) },
             { label: 'Final Draft (.fdx)', click: () => sendToWindow({ type: 'export', format: 'fdx' }) }
           ] : [
-            { more: true, label: t('Plain Text (.txt)'), click: () => sendToWindow({ type: 'export', format: 'txt' }) },
-            { more: true, label: 'Markdown (.md)', click: () => sendToWindow({ type: 'export', format: 'md' }) },
-            { more: true, label: t('Web Page (.html)'), click: () => sendToWindow({ type: 'export', format: 'html' }) },
+            { feature: 'exports', label: t('Plain Text (.txt)'), click: () => sendToWindow({ type: 'export', format: 'txt' }) },
+            { feature: 'exports', label: 'Markdown (.md)', click: () => sendToWindow({ type: 'export', format: 'md' }) },
+            { feature: 'exports', label: t('Web Page (.html)'), click: () => sendToWindow({ type: 'export', format: 'html' }) },
             { label: 'PDF (.pdf)', click: () => sendToWindow({ type: 'export', format: 'pdf' }) },
             { label: 'Word (.docx)', click: () => sendToWindow({ type: 'export', format: 'docx' }) },
             { label: 'EPUB (.epub)', click: () => sendToWindow({ type: 'export', format: 'epub' }) },
             { type: 'separator' },
             { label: t('Paperback for KDP…'), click: () => sendToWindow({ type: 'export', format: 'paperback' }) },
-            { more: true, label: t('Manuscript Format…'), click: () => sendToWindow({ type: 'export', format: 'manuscript' }) },
-            { type: 'separator' },
-            {
-              more: true,
-              id: 'export-custom-chapter-titles',
-              label: t('Chapter Titles Only'),
-              type: 'checkbox',
-              checked: !!readJSON(LIBRARY_FILE, {}).exportCustomChapterTitles,
-              click: (item) => sendToWindow({ type: 'exportCustomChapterTitles', checked: item.checked })
-            }
+            { feature: 'exports', label: t('Manuscript Format…'), click: () => sendToWindow({ type: 'export', format: 'manuscript' }) }
           ]
         },
         { type: 'separator' },
@@ -2914,19 +3141,11 @@ function buildMenu() {
         // same in Pocket with a keyboard and never fires twice
         { label: t('Take Snapshot'), accelerator: 'CmdOrCtrl+S', registerAccelerator: false, click: () => sendToWindow({ type: 'snapshot' }) },
         { type: 'separator' },
-        { more: true, label: t('Cover Art…'), click: () => sendToWindow({ type: 'coverArt' }) },
+        { feature: 'covers', label: t('Cover Art…'), click: () => sendToWindow({ type: 'coverArt' }) },
         {
           label: t('Goals…'),
           accelerator: 'CmdOrCtrl+,',
           click: () => sendToWindow({ type: 'stats' })
-        },
-        {
-          more: true,
-          label: t('New Books Open To'),
-          submenu: [
-            { label: t('Blank Page'), type: 'radio', checked: writingStyle !== 'plotter', click: () => sendToWindow({ type: 'writingStyle', value: 'pantser' }) },
-            { label: t('Outline First'), type: 'radio', checked: writingStyle === 'plotter', click: () => sendToWindow({ type: 'writingStyle', value: 'plotter' }) }
-          ]
         },
         { type: 'separator' },
         {
@@ -2935,21 +3154,15 @@ function buildMenu() {
           click: () => sendToWindow({ type: 'import' })
         },
         {
-          more: true,
+          feature: 'exports',
           label: t('Import Chapters…'),
           enabled: bookOpenState && !scriptState.on,
           click: () => sendToWindow({ type: 'importChapters' })
         },
-        { more: true, label: t('Reshelve a Book…'), click: () => sendToWindow({ type: 'reshelve' }) },
+        { feature: 'penNames', label: t('Reshelve a Book…'), click: () => sendToWindow({ type: 'reshelve' }) },
         { label: t('Library Folder…'), click: () => { chooseLibraryFolder().catch((err) => logError('library folder', err)); } },
         { type: 'separator' },
-        {
-          label: t('Show More Features'),
-          type: 'checkbox',
-          checked: moreState,
-          click: (item) => sendToWindow({ type: 'moreFeatures', checked: item.checked })
-        },
-        { type: 'separator' },
+        ...(isMac ? [] : [{ label: t('Options…'), click: () => sendToWindow({ type: 'options' }) }, { type: 'separator' }]),
         ...(isMac ? [{ role: 'close', label: t('Close Window') }] : [{ role: 'quit', label: t('Quit') }])
       ]
     },
@@ -2978,16 +3191,6 @@ function buildMenu() {
           // key and one press did both (#282).
           registerAccelerator: false,
           click: () => sendToWindow({ type: 'spellcheck' })
-        },
-        {
-          more: true,
-          label: t('Spellcheck Language'),
-          submenu: Object.entries(SPELL_LANGUAGES).map(([code, lang]) => ({
-            label: lang.label,
-            type: 'radio',
-            checked: spellLanguage === code,
-            click: () => sendToWindow({ type: 'spellLanguage', value: code })
-          }))
         }
       ]
     },
@@ -3016,7 +3219,7 @@ function buildMenu() {
               click: () => sendToWindow({ type: 'bodyFont', value: f })
             })),
             { type: 'separator' },
-            { more: true, label: t('Other Font…'), click: () => sendToWindow({ type: 'bodyFontPick' }) }
+            { feature: 'formatting', label: t('Other Font…'), click: () => sendToWindow({ type: 'bodyFontPick' }) }
           ]
         },
         {
@@ -3033,7 +3236,7 @@ function buildMenu() {
           ]
         },
         {
-          more: true,
+          feature: 'formatting',
           visible: !scriptState.on, // a script's elements are placed where they print
           label: t('Align Paragraph'),
           submenu: [
@@ -3043,13 +3246,22 @@ function buildMenu() {
             { label: t('Justify'), accelerator: 'CmdOrCtrl+Shift+J', type: 'radio', checked: viewState.align === 'justify', click: () => sendToWindow({ type: 'align', value: 'justify' }) }
           ]
         },
+        {
+          feature: 'formatting',
+          visible: !scriptState.on,
+          enabled: bookOpenState,
+          label: t('Align Book Prose'),
+          submenu: [['Left', 'left'], ['Center', 'center'], ['Right', 'right'], ['Justify', 'justify']].map(([label, value]) => ({
+            label: t(label), click: () => sendToWindow({ type: 'alignBook', value })
+          }))
+        },
         { type: 'separator' },
         { label: t('Larger Text'), accelerator: 'CmdOrCtrl-Plus', click: () => sendToWindow({ type: 'fontSize', value: 1 }) },
         { label: t('Smaller Text'), accelerator: 'CmdOrCtrl-Minus', click: () => sendToWindow({ type: 'fontSize', value: -1 }) },
         { label: t('Reset Text Size'), accelerator: 'CmdOrCtrl+0', click: () => sendToWindow({ type: 'fontSize', value: 0 }) },
         { type: 'separator', visible: !scriptState.on },
         {
-          more: true,
+          feature: 'pages',
           visible: !scriptState.on, // a script has its own pages
           label: t('Show Pages'),
           type: 'checkbox',
@@ -3057,7 +3269,7 @@ function buildMenu() {
           click: () => sendToWindow({ type: 'pagedView' })
         },
         {
-          more: true,
+          feature: 'pages',
           visible: !scriptState.on,
           label: t('Two Pages Side by Side'),
           type: 'checkbox',
@@ -3066,7 +3278,7 @@ function buildMenu() {
           click: () => sendToWindow({ type: 'twoPageView' })
         },
         {
-          more: true,
+          feature: 'pages',
           visible: !scriptState.on, // a script is set to its own page
           label: t('Page Width'),
           submenu: [['regular', t('Regular')], ['wide', t('Wide')], ['wider', t('Wider')]].map(([value, label]) => ({
@@ -3083,13 +3295,6 @@ function buildMenu() {
           type: 'checkbox',
           checked: typewriterState,
           click: () => sendToWindow({ type: 'typewriter' })
-        },
-        {
-          more: true,
-          label: t('Non-Breaking Marks'),
-          type: 'checkbox',
-          checked: nbspMarksState,
-          click: () => sendToWindow({ type: 'nbspMarks' })
         },
         { type: 'separator' },
         // tick when the caret sits in one; the keys are the editor's own
@@ -3119,22 +3324,12 @@ function buildMenu() {
           checked: flushState
         },
         {
-          more: true,
+          feature: 'poetry',
           visible: !scriptState.on,
           label: t('Poetry Paragraph'),
           ...pageKey('CmdOrCtrl+Shift+Enter', () => sendToWindow({ type: 'poetry' })),
           type: 'checkbox',
           checked: poetryState
-        },
-        { type: 'separator' },
-        // *italic* and **bold** as you type or paste; off for writers who
-        // keep literal asterisks
-        {
-          more: true,
-          label: t('Markdown Emphasis'),
-          type: 'checkbox',
-          checked: !readJSON(LIBRARY_FILE, {}).markdownOff,
-          click: (item) => sendToWindow({ type: 'markdownEmphasis', checked: item.checked })
         }
       ]
     },
@@ -3157,7 +3352,7 @@ function buildMenu() {
           }
         },
         {
-          more: true,
+          feature: 'focus',
           label: t('Focus Mode'),
           submenu: [
             { label: t('Cycle'), accelerator: 'CmdOrCtrl+Shift+O', click: () => sendToWindow({ type: 'focusCycle' }) },
@@ -3166,13 +3361,6 @@ function buildMenu() {
             { label: t('Paragraph'), type: 'radio', checked: viewState.focus === 'paragraph', click: () => sendToWindow({ type: 'focus', value: 'paragraph' }) },
             { label: t('Off'), type: 'radio', checked: viewState.focus === 'off', click: () => sendToWindow({ type: 'focus', value: 'off' }) }
           ]
-        },
-        {
-          more: true,
-          label: t('Vim Keys'),
-          type: 'checkbox',
-          checked: vimState,
-          click: () => sendToWindow({ type: 'vim' })
         },
         { type: 'separator' },
         {
@@ -3189,29 +3377,6 @@ function buildMenu() {
           type: 'checkbox',
           checked: viewState.uiBright,
           click: () => sendToWindow({ type: 'uiBright' })
-        },
-        {
-          more: true,
-          // the size in use rides on the label; the steps are a tenth (#364),
-          // from 90% up to the page zoom's own 300%
-          label: t('Interface Size') + (uiZoomState === 1 ? '' : ' — ' + new Intl.NumberFormat(uiLanguage || 'en', { style: 'percent' }).format(uiZoomState)),
-          submenu: [
-            { label: t('Larger'), click: () => sendToWindow({ type: 'uiZoomStep', value: 1 }) },
-            { label: t('Smaller'), click: () => sendToWindow({ type: 'uiZoomStep', value: -1 }) },
-            { type: 'separator' },
-            { label: t('Reset'), click: () => sendToWindow({ type: 'uiZoomStep', value: 0 }) }
-          ]
-        },
-        { type: 'separator' },
-        {
-          more: true,
-          label: t('Language'),
-          submenu: listLanguages().map((lang) => ({
-            label: lang.name,
-            type: 'radio',
-            checked: uiLanguage === lang.code,
-            click: () => setUiLanguage(lang.code)
-          }))
         }
       ]
     },
@@ -3234,6 +3399,10 @@ function buildMenu() {
           click: () => sendToWindow({ type: 'help' })
         },
         {
+          label: t('What’s New in NEO…'),
+          click: () => sendToWindow({ type: 'whatsNew' })
+        },
+        {
           label: t('NEO for iPad and iPhone…'),
           click: () => { showPocketInfo().catch((err) => logError('pocket info', err)); }
         },
@@ -3249,7 +3418,7 @@ function buildMenu() {
       ]
     }
   ];
-  const menu = Menu.buildFromTemplate(simpleTemplate(neoPlus.extendAppMenu(template, buildMenu), moreState)); // NEO+ hook
+  const menu = Menu.buildFromTemplate(featureTemplate(neoPlus.extendAppMenu(template, buildMenu), featuresState)); // NEO+ hook
   editMenuState.edit = null; // the old menu bar is going: forget its Edit menu first
   Menu.setApplicationMenu(menu);
   if (isMac) {
@@ -3418,6 +3587,8 @@ function compareVersions(a, b) {
 // toggling at the session level forces the engine to re-scan visible text —
 // newer Chromium ignores attribute changes on text it has already looked at
 ipcMain.handle('app:version', () => app.getVersion());
+// a packaged NEO (not `npm start`, `npm run try` or a test): What's New shows itself only there
+ipcMain.on('app:packaged', (e) => { e.returnValue = app.isPackaged; });
 
 // Updating
 //
@@ -3464,6 +3635,15 @@ function getUpdater() {
   });
   updater = autoUpdater;
   return updater;
+}
+
+// Windows shutting down (or the writer signing out) quits NEO too, and an
+// update installed then is cut off halfway: the old NEO already removed, the
+// new one never in, and the next morning NEO is gone from the PC (#490). So
+// a quit that Windows started leaves the update waiting for the writer's own
+// next quit, or for Restart to update.
+function holdUpdateForShutdown() {
+  if (updater) updater.autoInstallOnAppQuit = false;
 }
 
 // one look at GitHub; if something newer is there, the download starts on
@@ -3605,13 +3785,13 @@ app.whenReady().then(() => {
       logError('paths', err);
     }
 
-    // macOS press-and-hold accent picker can open invisibly inside Chromium
-    // and re-emit swallowed keys as phantom repeated letters. Within NEO,
-    // held keys simply repeat — which is what writers expect anyway.
+    // macOS press-and-hold: off by default, so held keys simply repeat (the
+    // picker once re-emitted keys as phantom letters); View → Press and hold
+    // for accents turns the accent picker on.
     if (process.platform === 'darwin') {
       try {
         const { systemPreferences } = require('electron');
-        systemPreferences.setUserDefault('ApplePressAndHoldEnabled', 'boolean', false);
+        systemPreferences.setUserDefault('ApplePressAndHoldEnabled', 'boolean', pressAndHoldOn());
         // macOS injects its own items into any menu named "Edit" —
         // these two official switches remove the ones writers can't use here
         systemPreferences.setUserDefault('NSDisabledDictationMenuItem', 'boolean', true);
@@ -3628,6 +3808,8 @@ app.whenReady().then(() => {
 
     try { initLanguage(); } catch (err) { logError('language', err); }
     try { checkLibraryWritable(); } catch (err) { logError('library check', err); }
+    if (libraryQuit) { app.exit(0); return; }
+    try { offerDocumentsLibrary(); } catch (err) { logError('library offer', err); }
     try { ensureLibrary(); } catch (err) { logError('library', err); }
     createWindow();
     try { announceLibraryFallback(); } catch (err) { logError('library notice', err); }

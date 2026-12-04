@@ -15,7 +15,7 @@
 //   { word: 'Level', numerals: 'arabic', each: { [partId]: { from: 4 } | { none: true } } }
 // Shown everywhere NEO names a part: the page, the Chapters pane, the
 // outline and board, the contents, every export, and the Google Docs.
-// (NEO's own partLabel(n) asks here: the one hook line in app.js.)
+// (NEO's own partLabel(n) asks here: the one hook line, in app/shelf.js.)
 (function () {
   'use strict';
   if (typeof window.chapterName !== 'function' || typeof window.chapterKind !== 'function') return;
