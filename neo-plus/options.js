@@ -3,7 +3,8 @@
 // Some of NEO's features are ones NEO+ does its own way, or doesn't offer:
 //   - Chapter notes pages: NEO+ has Chapter Notes (the dock, the Notes tab,
 //     a Notes Doc in Drive).
-//   - Read aloud and Look Up: NEO+ has its own Read Aloud menu.
+//   - Read aloud and Look Up: NEO+ has its own Read Aloud menu; Look Up
+//     (a word's dictionary entry on a Mac's right-click) is never offered.
 //   - Painted covers, Vim keys.
 //   - Markdown emphasis (*italic* typed becomes italic): off; ⌘I is the way.
 // They're kept off and out of Options. Taken out of sight only, not out of
@@ -79,6 +80,19 @@
         : t('The Master Manuscript will be set as a manuscript again: double-spaced. It changes at the next sync.'), 6000);
     });
   }
+  // Look Up (a word's dictionary entry, on a Mac's right-click): never offered
+  if (typeof window.popMenu === 'function') {
+    const own = window.popMenu;
+    window.popMenu = function (x, y, items) {
+      if (Array.isArray(items) && items.some((i) => i && i.value === 'lookup')) {
+        const rest = items.filter((i) => !(i && i.value === 'lookup'));
+        if (!rest.some((i) => i && i !== '-')) return Promise.resolve(null);
+        arguments[2] = rest;
+      }
+      return own.apply(this, arguments);
+    };
+  }
+
   keepOff();
   window.NeoPlusOptions = { OFF, keepOff };
 })();

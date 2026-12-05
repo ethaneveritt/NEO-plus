@@ -35,7 +35,7 @@
       if (Array.isArray(options) && !options.some((o) => o && o.value === 'fountain')) {
         if (options.some((o) => o && o.value === 'epub')) {
           const book = options.some((o) => o && o.value === 'paperback');
-          arguments[2] = [...(book ? [{ label: t('Manuscript Format…'), value: 'manuscript' }] : []), ...options.filter((o) => !HIDDEN.has(o && o.value))];
+          arguments[2] = [...(book ? [{ label: t('Manuscript Format…'), value: 'manuscript' }, { label: t('Book PDF (for Reading)…'), value: 'nd-bookpdf' }] : []), ...options.filter((o) => !HIDDEN.has(o && o.value))];
         }
         // a book's card menu: what Export… now offers
         const ex = options.find((o) => o && o.value === 'export' && o.desc && /EPUB|PDF/.test(o.desc));
@@ -67,8 +67,9 @@
   if (typeof window.exportFromShelf === 'function') {
     const own = window.exportFromShelf;
     window.exportFromShelf = async function (bookId, format) {
-      if (format !== 'manuscript') return own.apply(this, arguments);
+      if (format !== 'manuscript' && format !== 'nd-bookpdf') return own.apply(this, arguments);
       await openBook(bookId);
+      if (format === 'nd-bookpdf') return window.NeoPlusBookPdf && window.NeoPlusBookPdf.open();
       return doExport('manuscript');
     };
   }

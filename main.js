@@ -1659,7 +1659,7 @@ async function renderPDF(html, print) {
   const tmp = path.join(app.getPath('temp'), `neo-print-${process.pid}-${Date.now()}.html`);
   fs.writeFileSync(tmp, html, 'utf8');
   const pdfWin = new BrowserWindow({ show: false, webPreferences: { sandbox: true } });
-  const options = print === 'screenplay' ? SCREENPLAY_PRINT : {
+  const options = print === 'screenplay' ? SCREENPLAY_PRINT : neoPlus.printOptions(print) || { // NEO+ hook: a Book PDF's page (neo-plus/bookpdf.js)
     pageSize: paperSize(),
     margins: { top: 1, bottom: 1, left: 1, right: 1 },
     printBackground: false,

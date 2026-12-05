@@ -653,7 +653,9 @@ function trimExports(template) {
         // (NEO's switch for it: Show More Features before NEO 2, Options → More exports since)
         for (const x of list) if (exportFormat(x) === 'manuscript') { delete x.more; delete x.feature; }
         // the always-there item first; no separator left leading, trailing or doubled
-        list = [...list.filter((x) => exportFormat(x) === 'manuscript'), { type: 'separator' }, ...list.filter((x) => exportFormat(x) !== 'manuscript')];
+        // and NEO+'s Book PDF, for reading (neo-plus/bookpdf.js), beside it
+        const bookPdf = { label: t('Book PDF (for Reading)…'), click: () => sendToWindow({ type: 'nd-bookpdf' }) };
+        list = [...list.filter((x) => exportFormat(x) === 'manuscript'), bookPdf, { type: 'separator' }, ...list.filter((x) => exportFormat(x) !== 'manuscript')];
         list = list.filter((x, i, a) => !(x.type === 'separator' && (i === 0 || i === a.length - 1 || (a[i - 1] && a[i - 1].type === 'separator'))));
         it.submenu = list;
         return true;
@@ -778,5 +780,13 @@ function extendAppMenu(template, rebuild) {
   return out;
 }
 
+// A Book PDF (neo-plus/bookpdf.js) sets its own page and margins in its
+// CSS: the printer follows them, and keeps NEO's bookmarks and tags
+function printOptions(print) {
+  if (typeof print !== 'string' || !print.startsWith('nd-book')) return null;
+  return { preferCSSPageSize: true, printBackground: false, generateTaggedPDF: true, generateDocumentOutline: true };
+}
+
 module.exports = {
+  printOptions,
   trimExports, extendTextMenu, extendAppMenu, LATEST_RELEASE_API, _drive: () => getDrive() }; // (_drive: tests)

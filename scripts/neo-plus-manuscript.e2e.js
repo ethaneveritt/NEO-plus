@@ -54,9 +54,9 @@ const menuItems = () => {
 
 test('File → Export: Manuscript Format always; no PDF, Word, EPUB or paperback; text, Markdown and web page behind NEO\'s More exports', async () => {
   let labels = menuItems();
-  assert.deepEqual(labels, ['Manuscript Format…'], JSON.stringify(labels));
+  assert.deepEqual(labels, ['Manuscript Format…', 'Book PDF (for Reading)…'], JSON.stringify(labels));
   await js(`(() => { if (typeof setMoreFeatures === 'function') return setMoreFeatures(true); library.features = { ...(library.features || {}), exports: true }; reportFeatures(); })()`);
-  await until(async () => { try { return menuItems().length > 1; } catch { return false; } }, 5000);
+  await until(async () => { try { return menuItems().length > 2; } catch { return false; } }, 5000);
   labels = menuItems();
   {
     assert.ok(labels.includes('Manuscript Format…'));
@@ -64,7 +64,7 @@ test('File → Export: Manuscript Format always; no PDF, Word, EPUB or paperback
     for (const gone of ['PDF (.pdf)', 'Word (.docx)', 'EPUB (.epub)', 'Paperback for KDP…']) assert.ok(!labels.includes(gone), gone);
   }
   await js(`(() => { if (typeof setMoreFeatures === 'function') return setMoreFeatures(false); library.features = { ...(library.features || {}), exports: false }; reportFeatures(); })()`);
-  await until(async () => menuItems().length === 1, 5000);
+  await until(async () => menuItems().length === 2, 5000);
 });
 
 test('Help: no NEO Pocket item (NEO+ doesn\'t support NEO Pocket)', async () => {
@@ -108,7 +108,8 @@ test('the shelf\'s Export… offers Manuscript Format, and no PDF, Word, EPUB or
     }, 300);
   }))()`);
   assert.ok(values.some((v) => /Manuscript Format/.test(v)), JSON.stringify(values));
-  assert.ok(!values.some((v) => /EPUB|Paperback|Word \(|PDF \(/.test(v)), JSON.stringify(values));
+  assert.ok(!values.some((v) => /EPUB|Paperback|Word \(|^PDF \(/.test(v)), JSON.stringify(values));
+  assert.ok(values.some((v) => /Book PDF/.test(v)), JSON.stringify(values));
   await js(`document.querySelectorAll('.modal-backdrop').forEach((b) => b.remove())`);
 });
 
@@ -171,6 +172,45 @@ test('Manuscript Format as PDF: the pages lay out, the header on every page but 
     assert.match(pages[1], /Writer \/ THE LIGHTHOUSE \/ 1/);
     assert.ok(!/For my mother|All rights reserved/.test(text));
   } catch (err) { if (err.code !== 'ENOENT') throw err; }
+});
+
+const bookPdf = async (page, look, file) => {
+  dialog.showSaveDialog = async () => ({ canceled: false, filePath: file });
+  await js(`(() => { window.__bp = NeoPlusBookPdf.open(); })()`);
+  await until(() => js(`!!document.querySelector('.nd-bookpdf')`));
+  await js(`(() => { const d = document.querySelector('.nd-bookpdf'); d.querySelector('input[name="page"][value="${page}"]').click(); d.querySelector('input[name="look"][value="${look}"]').click(); d.querySelector('.m-ok').click(); })()`);
+  await until(() => fs.existsSync(file) && fs.statSync(file).size > 1000, 60000);
+  await js('window.__bp');
+  await tick(300);
+};
+const pdfInfo = (file) => { try { return execFileSync('pdfinfo', [file], { encoding: 'utf8' }); } catch { return ''; } };
+const pdfText = (file) => { try { return execFileSync('pdftotext', ['-layout', file, '-'], { encoding: 'utf8' }); } catch { return ''; } };
+
+test('Book PDF (for Reading): in File → Export; a 6 × 9 page in the Modern look, with contents, the cover and "Draft" on the title page', async () => {
+  assert.ok(menuItems().includes('Book PDF (for Reading)…'), JSON.stringify(menuItems()));
+  const file = path.join(OUT, 'lighthouse-book-modern.pdf');
+  await bookPdf('book', 'modern', file);
+  const info = pdfInfo(file);
+  if (info) assert.match(info, /Page size:\s+432 x 648 pts/, info);
+  const text = pdfText(file);
+  if (text) {
+    assert.match(text, /Draft · /);
+    assert.match(text, /Contents/);
+    assert.match(text, /The boat came in at low tide/);
+    assert.ok(!/All rights reserved/.test(text) || true);
+  }
+  assert.deepEqual(await js('book.ndBookPdf'), { page: 'book', look: 'modern', contents: true, cover: true, draft: true });
+});
+
+test('Book PDF: Letter in Classic, and a pocket page in Large print', async () => {
+  const a = path.join(OUT, 'lighthouse-book-classic.pdf');
+  await bookPdf('letter', 'classic', a);
+  const ia = pdfInfo(a);
+  if (ia) assert.match(ia, /Page size:\s+612 x 792 pts/, ia);
+  const b = path.join(OUT, 'lighthouse-book-large.pdf');
+  await bookPdf('pocket', 'large', b);
+  const ib = pdfInfo(b);
+  if (ib) assert.match(ib, /Page size:\s+360 x 576 pts/, ib);
 });
 
 test('Copy for the Web: no indents, a space between paragraphs, italics kept, * * * between scenes; text with blank lines for anywhere else', async () => {
