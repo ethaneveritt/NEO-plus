@@ -106,6 +106,7 @@ jobs:
           xvfb-run -a npx electron --no-sandbox scripts/neo-plus-guard.e2e.js
           xvfb-run -a npx electron --no-sandbox scripts/neo-plus-epigraph.e2e.js
           xvfb-run -a npx electron --no-sandbox scripts/neo-plus-richnotes.e2e.js
+          xvfb-run -a npx electron --no-sandbox scripts/neo-plus-outlinepane.e2e.js
           xvfb-run -a npx electron --no-sandbox scripts/neo-plus-manuscript.e2e.js
 
       - name: Push the merge

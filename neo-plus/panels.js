@@ -1,7 +1,7 @@
 // NEO+: the room to the right of the page.
 //
 // A small bar sticks out from the window's right edge: Comments, Chapter
-// Notes, Notepad, and an arrow that tucks it away (only the arrow stays).
+// Notes, Outline, Notepad, and an arrow that tucks it away (only the arrow stays).
 // Clicking one opens it as a pane down the right side, one at a time; the
 // page moves over (and narrows, in a small window) to make room. Clicking
 // the open one closes the pane again.
@@ -17,6 +17,11 @@
 //                  Resolve; Edit on your own. Select words, right-click →
 //                  Add Comment… to make one.
 //   Chapter Notes  a note per chapter, following the chapter you're in
+//   Outline        the chapter's outline, as the Outline tab has it: the
+//                  chapter's note and each section's, following the
+//                  chapter you're in, the section the caret is in marked.
+//                  Typed on here, they change on the Outline too. (NEO's
+//                  own cards beside the page live in the pane NEO+ hides.)
 //   Notepad        the book's Notes page
 //
 // The Notes tab gets the same three as its own heading: Notepad (NEO's
@@ -35,7 +40,7 @@
   // would mean NEO+ renaming files inside the writer's library
   const CN_FILE = 'neo-drive-chapter-notes';
 
-  let mode = '';               // '' | 'comments' | 'chapter' | 'notepad'
+  let mode = '';               // '' | 'comments' | 'chapter' | 'outline' | 'notepad'
   let comments = [];           // open comments, from Google Docs and made here
   let seenIds = null;          // the comment ids already shown for this book
   let active = '';             // the comment picked out
@@ -100,6 +105,19 @@
     #nd-panel .nd-pad p { margin: 0 0 .4em; }
     #nd-panel textarea::placeholder { color: var(--muted); opacity: .6; font-style: italic; }
     #nd-panel .nd-pad:empty::before { content: attr(data-ph); color: var(--muted); opacity: .6; font-style: italic; }
+    /* the Outline: the chapter's card, then its sections', one under another */
+    #nd-panel .nd-ol { flex: 1; min-height: 0; overflow-y: auto; margin-right: -8px; padding-right: 8px; }
+    #nd-panel .nd-ol-card { border-left: 2px solid color-mix(in srgb, var(--muted) 30%, transparent); padding: 2px 0 2px 10px; margin-bottom: 14px; }
+    #nd-panel .nd-ol-card.current { border-left-color: var(--accent); }
+    #nd-panel .nd-ol-h { display: flex; gap: 8px; align-items: baseline; font-size: 10.5px; color: var(--muted); letter-spacing: .5px; margin-bottom: 2px; }
+    #nd-panel .nd-ol-h .go { cursor: pointer; font-weight: 600; text-transform: uppercase; letter-spacing: 1px; }
+    #nd-panel .nd-ol-h .go:hover { color: var(--accent); }
+    #nd-panel .nd-ol-card.current .nd-ol-h .go { color: var(--accent); }
+    #nd-panel .nd-ol-h .w { margin-left: auto; opacity: .8; }
+    #nd-panel .nd-ol .nd-rich { flex: none; min-height: 1.6em; overflow: visible; font-size: 13.5px; line-height: 1.5; }
+    #nd-panel .nd-ol-add { background: none; border: none; color: var(--muted); font-size: 11.5px; padding: 2px 0 2px 12px; cursor: pointer; }
+    #nd-panel .nd-ol-add:hover { color: var(--accent); }
+    #nd-panel .nd-ol-none { color: var(--muted); font-style: italic; font-size: 13px; }
 
     #nd-margin { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
     .nd-card.nd-flag { border-left-color: var(--red); }
@@ -155,8 +173,8 @@
   const dock = document.createElement('div');
   dock.id = 'nd-dock';
   dock.hidden = true;
-  dock.innerHTML = `<button class="nd-tab" title="${esc(t('Comments, Chapter Notes, Notepad'))}">‹</button>
-    <div class="nd-bar"><button class="nd-arrow" title="${esc(t('Tuck away'))}">›</button><button data-m="comments">${t('Comments')}<span class="n"></span></button><button data-m="chapter">${t('Chapter Notes')}</button><button data-m="notepad">${t('Notepad')}</button></div>
+  dock.innerHTML = `<button class="nd-tab" title="${esc(t('Comments, Chapter Notes, Outline, Notepad'))}">‹</button>
+    <div class="nd-bar"><button class="nd-arrow" title="${esc(t('Tuck away'))}">›</button><button data-m="comments">${t('Comments')}<span class="n"></span></button><button data-m="chapter">${t('Chapter Notes')}</button><button data-m="outline">${t('Outline')}</button><button data-m="notepad">${t('Notepad')}</button></div>
     <div class="nd-body"><div id="nd-panel" hidden></div><div id="nd-margin" hidden></div></div>`;
   const toggles = dock.querySelector('.nd-bar');
   const panel = dock.querySelector('#nd-panel');
@@ -179,6 +197,7 @@
   function setMode(m) {
     if (mode === 'chapter') saveChapterNotes();
     if (mode === 'notepad') savePad();
+    if (mode === 'outline') flushOutline();
     if (m !== 'comments') { draft = null; editing = ''; }
     mode = m;
     if (m) tucked = false;
@@ -194,9 +213,9 @@
     dock.hidden = !show;
     dock.classList.toggle('tucked', tucked && !mode);
     dock.classList.toggle('open', !!mode);
-    dock.classList.toggle('boxed', mode === 'chapter' || mode === 'notepad');
+    dock.classList.toggle('boxed', mode === 'chapter' || mode === 'outline' || mode === 'notepad');
     $('#editor-view').classList.toggle('nd-docked', show && !!mode);
-    panel.hidden = !show || (mode !== 'chapter' && mode !== 'notepad');
+    panel.hidden = !show || (mode !== 'chapter' && mode !== 'outline' && mode !== 'notepad');
     margin.hidden = !show || mode !== 'comments';
     document.body.classList.toggle('nd-flags', !margin.hidden);
     if (!margin.hidden) {
@@ -384,18 +403,167 @@
       });
       box.addEventListener('paste', pasteNotes);
       box.addEventListener('blur', savePad);
+    } else if (mode === 'outline') {
+      drawOutline();
     } else {
       panel.innerHTML = '';
     }
   }
   // Chapter Notes follow the chapter you're in (unless you're typing in them)
   function followChapter() {
+    if (mode === 'outline' && !panel.hidden) { followOutline(); return; }
     if (mode !== 'chapter' || panel.hidden) return;
     const ta = panel.querySelector('.nd-rich');
     if (ta && ta.contains(document.activeElement)) return;
     const chId = currentChapterId && book.chapterOrder.includes(currentChapterId) ? currentChapterId : storyChapters()[0];
     if ((chId || '') !== panel.dataset.ch || (ta && ta.dataset.off && chapterNotes)) drawPanel();
   }
+
+  // -------------------------------------------------------------- Outline
+  // The chapter's outline, as the Outline tab draws it: the chapter's card,
+  // then a card for each section of the page (the opening, before the
+  // first ***, only when it has a note of its own), then notes the page
+  // doesn't hold yet. Each is saved through NEO's own saveCard, as if typed
+  // on the Outline's card, so a section written without an outline gets its
+  // note, and a new one gets its gray ghost on the page.
+  const olPending = new Map(); // box -> timer
+  function outlineHere() {
+    const sel = window.getSelection();
+    let el = sel && sel.rangeCount ? sel.anchorNode : null;
+    if (el && el.nodeType === 3) el = el.parentElement;
+    const p = el && el.closest ? el.closest('.chapter-body > *') : null;
+    let chId = p ? p.parentElement.closest('.chapter')?.dataset.id : null;
+    if (!chId || !book.chapterOrder.includes(chId)) chId = (currentChapterId && book.chapterOrder.includes(currentChapterId)) ? currentChapterId : null;
+    if (!chId || !isStory(chId)) chId = storyChapters().find((c) => isStory(c)) || null;
+    return { chId, p: p && p.parentElement.closest('.chapter')?.dataset.id === chId ? p : null };
+  }
+  function outlineCards(chId) {
+    const segs = chapterSegments(chId);
+    const opening = segs[0] && !segs[0].id ? segs[0] : null;
+    const cards = [];
+    let letter = 0;
+    segs.forEach((seg, i) => { if (seg !== opening) cards.push({ seg, i, letter: letter++ }); });
+    const onPage = new Set(segs.map((s) => s.id).filter(Boolean));
+    for (const sec of (book.sectionNotes || {})[chId] || []) {
+      if (!onPage.has(sec.id)) cards.push({ seg: { id: sec.id, ps: [], words: 0, virtual: true }, i: -1, letter: letter++ });
+    }
+    return { segs, opening, cards };
+  }
+  const outlineKey = (chId) => {
+    if (!chId) return '';
+    const { segs, cards } = outlineCards(chId);
+    return chId + '|' + segs.map((s) => s.id || '-').join(',') + '|' + cards.map((c) => c.seg.id || '-').join(',') + '|' + ((book.sectionNotes || {})[chId] || []).length;
+  };
+  function saveOutlineBox(box) {
+    clearTimeout(olPending.get(box));
+    olPending.delete(box);
+    if (!book || !box._ndCell) return;
+    const val = String(box.value || '').replace(/\s+$/, '');
+    const cell = box._ndCell;
+    const was = cell.dataset.kind === 'chapter' ? ((book.chapterNotes || {})[cell.dataset.ch] || '')
+      : cell.dataset.sec ? (sectionNote(cell.dataset.ch, cell.dataset.sec) || {}).text || '' : '';
+    if (val === was) return;
+    try { saveCard(cell, val); } catch (err) { window.neo.logError('NEO+ outline beside the page: ' + err); }
+    if (window.NeoPlusOutlineCount) window.NeoPlusOutlineCount.look();
+  }
+  function flushOutline() { for (const box of [...olPending.keys()]) saveOutlineBox(box); }
+  function outlineBox(cell, md, ph) {
+    const box = window.NeoPlusRich.richBox(md || '', () => {
+      clearTimeout(olPending.get(box));
+      olPending.set(box, setTimeout(() => saveOutlineBox(box), 400));
+    }, ph);
+    box._ndCell = cell;
+    box.addEventListener('blur', () => {
+      saveOutlineBox(box);
+      if (cell.dataset.kind === 'section' && cell.dataset.sec) { try { syncGhosts(cell.dataset.ch); } catch { /* the page is changing */ } }
+      try { renderNav(); } catch { /* */ }
+      setTimeout(followOutline, 0);
+    });
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); box.blur(); focusPage(); }
+    });
+    return box;
+  }
+  function drawOutline() {
+    flushOutline();
+    const { chId, p } = outlineHere();
+    panel.dataset.ol = outlineKey(chId);
+    panel.innerHTML = `<div class="nd-p-head">${t('Outline')}<b></b></div><div class="nd-ol"></div>`;
+    const list = panel.querySelector('.nd-ol');
+    if (!chId) { list.innerHTML = `<div class="nd-ol-none">${esc(t('No chapter to outline yet.'))}</div>`; return; }
+    panel.querySelector('b').textContent = chapterTitle(chId);
+    const card = (cell, label, words, md, ph, go) => {
+      const el = document.createElement('div');
+      el.className = 'nd-ol-card';
+      el.innerHTML = '<div class="nd-ol-h"><span class="go"></span><span class="w"></span></div>';
+      const g = el.querySelector('.go');
+      g.textContent = label;
+      g.title = t('Go to the page');
+      g.addEventListener('mousedown', (e) => e.preventDefault());
+      g.addEventListener('click', go);
+      el.querySelector('.w').textContent = words;
+      el.appendChild(outlineBox(cell, md, ph));
+      list.appendChild(el);
+      return el;
+    };
+    const fake = (o) => { const d = document.createElement('div'); Object.assign(d.dataset, o); return d; };
+    const chapterWords = countWords(chapterText(chId));
+    const kind = chapterKind(chId);
+    card(fake({ kind: 'chapter', ch: chId }), kind === 'chapter' ? t('Chapter') : chapterName(chId),
+      cardWords(chapterWords), (book.chapterNotes || {})[chId] || '', t('What happens in this chapter…'), () => goToChapterTop(chId)).dataset.seg = 'ch';
+    const { segs, cards } = outlineCards(chId);
+    for (const c of cards) {
+      const note = c.seg.id ? sectionNote(chId, c.seg.id) : null;
+      const cell = fake({ kind: 'section', ch: chId, seg: String(c.i) });
+      if (c.seg.id) cell.dataset.sec = c.seg.id;
+      if (c.seg.virtual) cell.dataset.virtual = '1';
+      const ph = c.seg.first ? quoted(c.seg.first) : t('What happens in this section…');
+      const el = card(cell, t('Section {letter}', { letter: secLetter(c.letter) }), c.seg.words ? cardWords(c.seg.words) : t('not written yet'),
+        note ? note.text : '', ph, () => { const s = chapterSegments(chId); const seg = c.seg.id ? s.find((x) => x.id === c.seg.id) : s[c.i]; if (seg) goToSegment(chId, seg); });
+      el.dataset.seg = String(c.i);
+    }
+    const add = document.createElement('button');
+    add.className = 'nd-ol-add';
+    add.textContent = '+ ' + t('New section');
+    add.title = t('A new section at the end of the chapter, as on the Outline');
+    add.addEventListener('mousedown', (e) => e.preventDefault());
+    add.addEventListener('click', () => {
+      const el = document.createElement('div');
+      el.className = 'nd-ol-card current';
+      el.innerHTML = `<div class="nd-ol-h"><span class="go"></span><span class="w"></span></div>`;
+      el.querySelector('.go').textContent = t('New section');
+      el.querySelector('.w').textContent = t('not written yet');
+      const box = outlineBox(fake({ kind: 'section', ch: chId, new: '1', after: String(chapterSegments(chId).length - 1) }), '', t('What happens in this section…'));
+      el.appendChild(box);
+      add.before(el);
+      box.focus();
+    });
+    list.appendChild(add);
+    markOutline(chId, p, segs);
+  }
+  // the card for where the caret is, marked
+  function markOutline(chId, p, segs) {
+    let at = 'ch';
+    if (p) {
+      segs = segs || chapterSegments(chId);
+      const i = segs.findIndex((s) => s.brk === p || s.ps.includes(p));
+      if (i > 0 || (i === 0 && segs[0].id)) at = String(i);
+    }
+    for (const el of panel.querySelectorAll('.nd-ol-card')) if (el.dataset.seg) el.classList.toggle('current', el.dataset.seg === at);
+  }
+  function followOutline() {
+    if (mode !== 'outline' || panel.hidden || !book) return;
+    if (panel.contains(document.activeElement) && document.activeElement !== panel) return; // being typed on
+    const { chId, p } = outlineHere();
+    if (outlineKey(chId) !== panel.dataset.ol) { drawOutline(); return; }
+    if (chId) markOutline(chId, p);
+  }
+  let olSel = 0;
+  document.addEventListener('selectionchange', () => {
+    if (mode !== 'outline') return;
+    cancelAnimationFrame(olSel);
+    olSel = requestAnimationFrame(followOutline);
+  });
 
   // ------------------------------------------- finding a comment's passage
   // A chapter's text, paragraph after paragraph ("\n" between, as Docs
