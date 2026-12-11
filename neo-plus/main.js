@@ -559,6 +559,7 @@ async function handle(_e, msg) {
 // tests reach the Google stand-in through here
 async function fakeOp(g, msg) {
   if (msg.do === 'files') return [...g.files.values()];
+  if (msg.do === 'quirk') { g.quirk = !!msg.on; return true; }
   if (msg.do === 'text') return g.docText(msg.id);
   if (msg.do === 'doc') return g.getDoc(msg.id);
   if (msg.do === 'type') { await g.typeInDoc(msg.id, g.findText(msg.id, msg.before), msg.text); return true; }

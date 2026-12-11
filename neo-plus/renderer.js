@@ -176,6 +176,7 @@
   let lastBook = null;
   let lastError = '';
   const paraCache = new Map(); // chapter html -> its blocks
+  let sentHtml = new Map();     // chId -> the page as the last model took it
 
   // A chapter's paragraphs, each with the element it came from. NEO's own
   // export reading (parasFromHtml) decides what a paragraph is; an outline's
@@ -287,6 +288,7 @@
       } else if (!hasParts && section === 0 && (kind === 'chapter' || kind === 'unnumbered')) section = 1;
       const label = ((book.chapterTitles || {})[chId] || '').trim() || chapterName(chId);
       const html = liveHtml(chId);
+      sentHtml.set(chId, html);
       const all = blocksOf(html);
       const heads = headsFor(chId, kind, html, all);
       const blocks = all.slice(partSkip.get(chId) || 0);
@@ -379,7 +381,9 @@
     if (syncing || !drive.connected || !book || isScript()) return null;
     const bookId = book.id;
     if (lastBook !== bookId) { lastBook = bookId; lastSig = ''; lastCommentsError = ''; }
+    sentHtml = new Map();
     const model = bookModel();
+    const sent = sentHtml;
     const notes = Panels ? Panels.notesForModel() : null;
     if (notes) model.notes = notes;
     const sig = JSON.stringify([model.book, model.parts, model.notes || null, model.entries.map((e) => [e.chId, e.kind, e.part, e.name, e.label, e.section, (e.heads || []).map(DB.blockKey), e.blocks.map(DB.blockKey)]), model.master.length, book.ndMasterOut || [], book.ndMasterLayout || '']);
@@ -403,17 +407,21 @@
         return r;
       }
       lastSig = sig;
-      await applyFromDrive(model.book.uuid, r.result);
+      await applyFromDrive(model.book.uuid, r.result, sent);
       return r;
     } finally {
       syncing = false;
     }
   }
 
-  async function applyFromDrive(uuid, res) {
+  async function applyFromDrive(uuid, res, sent) {
     const names = [];
     const missed = [];
     for (const pull of res.pulls) {
+      // typed on since this sync took the page: the Doc's text isn't put
+      // under the new words (NEO would keep its own as a chapter "from
+      // other device"); the sync looks at both again next time
+      if (sent && sent.has(pull.chId) && liveHtml(pull.chId) !== sent.get(pull.chId)) { missed.push(pull.chId); continue; }
       if (await applyPull(pull.chId, pull.blocks)) names.push(chapterHeading(pull.chId) || chapterName(pull.chId));
       else missed.push(pull.chId);
     }

@@ -24,7 +24,12 @@
 //   a chapter left the book ......... its Doc moves to "Deleted chapters"
 //
 // "Changed" is measured against `base`: the last text both sides agreed on,
-// kept per chapter in NEO's app-data folder (never in the library).
+// kept per chapter in NEO's app-data folder (never in the library). The Doc
+// is measured against `seen` too: the Doc as it read back once NEO+ last
+// wrote it or took it in. Google can read a Doc back a little differently
+// from what was written (a style, a character); that is not an edit made in
+// Docs, and taking it for one made a copy of the chapter at every sync while
+// the writer typed. And a copy is only ever made when the Doc's words differ.
 'use strict';
 
 const fs = require('fs');
@@ -74,7 +79,7 @@ class Sync {
   forget(uuid) { try { fs.unlinkSync(this.statePath(uuid)); } catch { /* none */ } }
   forgetChapters(uuid, chIds) {
     const st = this.load(uuid);
-    for (const chId of chIds) if (st.chapters && st.chapters[chId]) { st.chapters[chId].base = null; st.chapters[chId].version = null; }
+    for (const chId of chIds) if (st.chapters && st.chapters[chId]) { st.chapters[chId].base = null; st.chapters[chId].version = null; st.chapters[chId].seen = null; }
     this.save(uuid, st);
   }
   links(uuid) {
@@ -253,16 +258,28 @@ class Sync {
     const localChanged = !base || !sameKeys(want, base);
     const doc = await this.api.getDoc(c.docId);
     const remote = docBlocks(doc);
-    const remoteChanged = !base || !sameKeys(remote, base);
-    if (base && !remoteChanged && !localChanged) { c.version = lv ? lv.version : c.version; return; }
+    // the Doc as NEO+ last saw it (or, from before `seen` was kept, the agreed text)
+    const seen = (base && c.seen) || base;
+    const remoteChanged = !base || (!sameKeys(remote, base) && !sameKeys(remote, seen));
+    if (base && !remoteChanged && !localChanged) { c.version = lv ? lv.version : c.version; c.seen = keysOf(remote); return; }
 
     const body = (blocks) => {
       let i = 0;
       while (i < blocks.length && B.isHeading(blocks[i])) i++;
       return blocks.slice(i); // the headings are NEO's, not the chapter's text
     };
+    // the Doc's words against what NEO+ last saw there: only letters and
+    // numbers count, so a style or a character Google reads back its own
+    // way is never a second version of the chapter
+    const pushedBefore = out.pushed;
+    const wordsMoved = !sameLetters(remote, seen ? seen.map(keyBlock) : want);
     if (!base && sameBlocks(remote, want)) {
       c.base = keysOf(want);
+    } else if (remoteChanged && localChanged && !wordsMoved) {
+      // the Doc only reads back differently: NEO's text goes on, no copy
+      await this.write(c.docId, want, doc);
+      c.base = keysOf(want);
+      out.pushed++;
     } else if (remoteChanged && !localChanged) {
       // edited in Docs: the words go back to NEO. The agreed text becomes
       // the Doc's; the next sync tidies the Doc if NEO reads it differently.
@@ -282,6 +299,8 @@ class Sync {
       c.base = keysOf(want);
       out.pushed++;
     }
+    // the Doc as it reads now, for next time
+    c.seen = out.pushed > pushedBefore || !sameKeys(remote, c.base) ? keysOf(docBlocks(await this.api.getDoc(c.docId))) : keysOf(remote);
     c.version = (await this.api.getFile(c.docId)).version;
   }
 
@@ -687,6 +706,9 @@ function keyBlock(k) {
   for (const x of more) { if (/^h[1-6]$/.test(x)) b.hd = x.slice(1); else if (x) b.li = x; }
   return b;
 }
+// a chapter's letters and numbers, nothing else
+const lettersOf = (blocks) => blocks.map((b) => B.plain(B.normalize(b))).join(' ').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+const sameLetters = (a, b) => lettersOf(a) === lettersOf(b);
 function clip(s) { return s.length > 400 ? s.slice(0, 400) + '…' : s; }
 
 module.exports = { Sync, POLL_MS, bookName };

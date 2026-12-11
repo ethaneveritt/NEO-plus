@@ -206,6 +206,29 @@ test('edited in both places: version N and version G', async () => {
   assert.ok(await docFor(twin));
 });
 
+test('a Doc that reads back a little differently is not an edit: typing on, no copies of the chapter', async () => {
+  const c1 = (await chIds())[0];
+  const count = (await chIds()).length;
+  await fake({ do: 'quirk', on: true });
+  try {
+    for (let i = 0; i < 4; i++) {
+      await typeInNeo(c1, ' Wave' + i + '.');
+      await sync();
+      await tick(300);
+    }
+    assert.equal((await chIds()).length, count, 'no new chapters: ' + JSON.stringify(await js('book.chapterTitles')));
+    assert.match((await fake({ do: 'text', id: (await docFor(c1)).id })).replace(/\u200b/g, ''), /Wave3\./);
+    // a real edit in the Doc still comes into NEO
+    await fake({ do: 'type', id: (await docFor(c1)).id, before: 'Wave0', text: 'Tall ' });
+    await sync();
+    await tick(600);
+    assert.match(await chapterText(c1), /Tall Wave0/);
+    assert.equal((await chIds()).length, count);
+  } finally {
+    await fake({ do: 'quirk', on: false });
+  }
+});
+
 test('an edit in the Master Manuscript is undone and shown in NEO', async () => {
   const m = await master();
   await fake({ do: 'type', id: m.id, before: 'house', text: 'haunted ' });

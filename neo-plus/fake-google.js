@@ -225,7 +225,14 @@ class FakeGoogle {
     this.check(); this.calls.read++;
     const d = this.docs.get(id);
     if (!d) { const e = new Error('Doc not found: ' + id); e.status = 404; throw e; }
-    return d.toJSON(id, this.files.get(id).name);
+    const json = d.toJSON(id, this.files.get(id).name);
+    // (tests) a Doc that reads back a little differently from what was
+    // written, as Google's can: a zero-width space after each full stop
+    if (this.quirk && (this.files.get(id).appProperties || {}).neoChapter) {
+      const walk = (o) => { if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) { if (k === 'content' && typeof v === 'string') o[k] = v.replace(/\.(?!\u200b)/g, '.\u200b'); else walk(v); } };
+      walk(json.body);
+    }
+    return json;
   }
   async batchUpdate(id, requests, requiredRevisionId) {
     this.check(); this.calls.write++;
