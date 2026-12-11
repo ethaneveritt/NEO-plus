@@ -291,7 +291,10 @@ class Sync {
       await this.write(c.docId, want, doc);
       // (only once the Doc took NEO's text: a refused write means the next
       // sync sees this again, and a second copy would be made)
-      if (!sameBlocks(body(remote), e.blocks.map(B.normalize))) out.conflicts.push({ chId: e.chId, blocks: body(remote), name: e.name });
+      // and only when the Doc holds words NEO's chapter doesn't: an older
+      // copy of the chapter (another computer's, a stale read) has nothing
+      // to keep, and keeping it at every sync filled a book with copies
+      if (!sameBlocks(body(remote), e.blocks.map(B.normalize)) && wordsBeyond(body(remote), e.blocks)) out.conflicts.push({ chId: e.chId, blocks: body(remote), name: e.name });
       c.base = keysOf(want);
       out.pushed++;
     } else {
@@ -709,6 +712,19 @@ function keyBlock(k) {
 // a chapter's letters and numbers, nothing else
 const lettersOf = (blocks) => blocks.map((b) => B.plain(B.normalize(b))).join(' ').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 const sameLetters = (a, b) => lettersOf(a) === lettersOf(b);
+// does `theirs` hold a word (counted: "the" twice where `mine` has it once
+// counts) that `mine` doesn't?
+const wordList = (blocks) => blocks.map((b) => B.plain(B.normalize(b))).join(' ').normalize('NFKC').toLowerCase().replace(/[‘’ʼ′]/g, "'").match(/[\p{L}\p{N}]+(?:'[\p{L}]+)*/gu) || [];
+function wordsBeyond(theirs, mine) {
+  const have = new Map();
+  for (const w of wordList(mine)) have.set(w, (have.get(w) || 0) + 1);
+  for (const w of wordList(theirs)) {
+    const n = have.get(w) || 0;
+    if (!n) return true;
+    have.set(w, n - 1);
+  }
+  return false;
+}
 function clip(s) { return s.length > 400 ? s.slice(0, 400) + '…' : s; }
 
 module.exports = { Sync, POLL_MS, bookName };

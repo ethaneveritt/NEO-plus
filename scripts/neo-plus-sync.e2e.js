@@ -229,6 +229,22 @@ test('a Doc that reads back a little differently is not an edit: typing on, no c
   }
 });
 
+test('an older copy put into the Doc (another computer, say) while typing here: no copy of the chapter, NEO\'s text goes on', async () => {
+  const c1 = (await chIds())[0];
+  const count = (await chIds()).length;
+  const doc = (await docFor(c1)).id;
+  for (let i = 0; i < 3; i++) {
+    // the Doc loses the last words typed here, as an older copy would
+    const at = await fake({ do: 'index', id: doc, text: ' Wave' });
+    await fake({ do: 'batch', id: doc, requests: [{ deleteContentRange: { range: { startIndex: at, endIndex: at + 7 } } }] });
+    await typeInNeo(c1, ' Gull' + i + '.');
+    await sync();
+    await tick(300);
+  }
+  assert.equal((await chIds()).length, count, 'no new chapters: ' + JSON.stringify(await js('book.chapterTitles')));
+  assert.match(await fake({ do: 'text', id: doc }), /Gull2\./);
+});
+
 test('an edit in the Master Manuscript is undone and shown in NEO', async () => {
   const m = await master();
   await fake({ do: 'type', id: m.id, before: 'house', text: 'haunted ' });
